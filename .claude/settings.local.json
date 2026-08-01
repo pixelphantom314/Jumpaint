@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:basepaint.xyz)",
+      "WebFetch(domain:opensea.io)",
+      "WebSearch",
+      "WebFetch(domain:en.wikipedia.org)",
+      "WebFetch(domain:store.steampowered.com)",
+      "WebFetch(domain:www.bankless.com)",
+      "WebFetch(domain:hackmd.io)"
+    ]
+  }
+}

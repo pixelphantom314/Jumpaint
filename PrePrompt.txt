@@ -1,0 +1,36 @@
+Quiero que una vez dentro de el canvas (cuando el jugador puede empezar a desplazarce) la vista sea una proyección 
+isométrica de cada isla
+
+Rule 1: keep this chat in english 
+Rule 2: Never launch more than 3 agents simultaneously
+
+Explore this link: https://basepaint.xyz/hack/details#build
+
+Read https://basepaint.xyz/ai.txt — BasePaint's contracts, free APIs, and design system. 
+Build me an isometric platformer game on BasePaint using its keyless public data. 
+Make it look BasePaint-native and simple enough to ship this week.
+
+Explore this Github template: https://github.com/zherring/basepaint-starter
+
+
+Previously we had built some scripts to "Download" the WIPs (work in progress) of a canvas/day and represent the final pixel art as many WIPs layers whose z coordinate is defined by the time-stamp  where it was created. Now I want to create a game from that work.
+
+My Vision:
+1.  At start player sees the canvas (final pixel art of the day) on xy plane
+2. After clicks on canvas it turns into the layered version, where each WIP is a floating island/platform.  Player now can manipulate the coordinate view point (as moving axes cam in blender)
+3. Game Start, now the player is standing on the first WIP (Isometric View, Isometric Moves), Bottom is below that first WIP and Top is the last WIP.
+4. WIPs start falling to the bottom (painting the final Canvas)
+5. Player should reach the Final WIP without fall or be crushed for an above WIP (later we'll discuss number of lives and power ups)
+6. Final WIP reaches the bottom (with player alive over it), the canvas is completed, now the player sees again the canvas on xy plane with the character drawn over (on the place last WIP is). Player gain access to a new Canvas/World
+
+Later, if we can do it before deadline we'll build a lore (who is the character and why is jumping between canvases)
+
+My Questions:
+1. Is this reachable in 8 days?
+2. Which engine should I use? Is Godot a good choice?
+
+
+
+
+-----------------------------------------------------------------------------------------------------------------
+ 

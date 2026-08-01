@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Canvas Collapse — a BasePaint game</title>
+
+  <!-- BasePaint-native typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      /* BasePaint design system (ai.txt) */
+      --bp-bg:     #1E2735;
+      --bp-fg:     #ffffff;
+      --bp-accent: #fde047; /* yellow */
+      --bp-header: #073eb1; /* blue  */
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; background: var(--bp-bg); }
+    body { font-family: "Roboto Mono", ui-monospace, monospace; color: var(--bp-fg); }
+    #game { position: fixed; inset: 0; display: block; }
+
+    /* --- HUD overlay --- */
+    #hud { position: fixed; inset: 0; pointer-events: none; }
+    .title {
+      position: absolute; top: 20px; left: 22px;
+      font-weight: 700; font-size: 20px; letter-spacing: 1px;
+      color: var(--bp-fg);
+    }
+    .title b { color: var(--bp-accent); }
+    .day {
+      position: absolute; top: 48px; left: 22px;
+      font-size: 12px; opacity: 0.7;
+    }
+    #hint {
+      position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%);
+      font-size: 12px; padding: 8px 14px; border-radius: 999px;
+      background: rgba(7,62,177,0.35); border: 1px solid rgba(253,224,71,0.35);
+      white-space: nowrap;
+    }
+    .badge {
+      position: absolute; top: 20px; right: 22px;
+      font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing: 1px;
+    }
+    #boot-error {
+      position: absolute; inset: 0; display: none; place-items: center;
+      background: rgba(30,39,53,0.96); padding: 24px; text-align: center;
+      font-size: 13px; line-height: 1.6;
+    }
+    #boot-error code { color: var(--bp-accent); }
+  </style>
+
+  <!-- Vanilla Three.js via ES-module import-map. Pinned version, no build step. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div class="title">CANVAS <b>COLLAPSE</b></div>
+    <div class="day" id="day-label">skeleton build · placeholder stack</div>
+    <div id="hint">Drag to orbit · SPACE to lock isometric</div>
+    <div class="badge">BasePaint · Year 4 · CC0</div>
+  </div>
+
+  <div id="boot-error">
+    <div>
+      Could not boot Three.js.<br />
+      Serve this folder over HTTP (import-maps don't work from <code>file://</code>):<br /><br />
+      <code>cd public &amp;&amp; python -m http.server 8000</code><br />
+      then open <code>http://localhost:8000</code>
+    </div>
+  </div>
+
+  <script type="module">
+    import './src/main.js';
+    // Surface a boot failure instead of a blank screen.
+    window.addEventListener('error', (e) => {
+      if (String(e.message).match(/import|module|three/i)) {
+        document.getElementById('boot-error').style.display = 'grid';
+      }
+    });
+  </script>
+</body>
+</html>

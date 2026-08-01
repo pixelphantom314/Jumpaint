@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+
+# Scratch / renders
+*.tmp
+out.png
+
+# Large Blender working file (previz only — not needed to run the game).
+# Track it with git-lfs if you want it in the repo; otherwise keep it local.
+B1.blend
