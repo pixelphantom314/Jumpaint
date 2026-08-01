@@ -39,19 +39,35 @@ export function buildPlaceholderStack(world, n = CFG.ISLAND_COUNT) {
   return world.islands;
 }
 
-// TODO(Day1): the real thing — one textured plane per binned island.
-// export async function buildStack(world, islandsData) {
-//   for (const isl of islandsData.islands) {
-//     const tex = await loadPixelTexture(`${islandsData._base}/${isl.file}`);
-//     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: CFG.ALPHA_TEST });
-//     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CFG.PLANE_W, CFG.PLANE_W), mat);
-//     mesh.rotation.x = -Math.PI / 2;
-//     mesh.position.y = CFG.GROUND_Y + isl.index * CFG.LAYER_GAP;
-//     world.scene.add(mesh);
-//     world.islands.push({ index: isl.index, mesh, y: mesh.position.y, mask: isl.mask, landed: false });
-//   }
-//   return world.islands;
-// }
+// The real thing — one textured plane per binned island, stacked by index
+// (index 0 = earliest paint, lowest; last = newest, top, where the player spawns).
+export async function buildStack(world, dayData) {
+  const metas = dayData.islands;
+  const texs = await Promise.all(
+    metas.map((m) => loadPixelTexture(`${dayData._base}/${m.file}`)),
+  );
+  metas.forEach((isl, k) => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: texs[k],
+      transparent: true,
+      alphaTest: CFG.ALPHA_TEST, // discards blank texels -> no z-fighting between layers
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CFG.PLANE_W, CFG.PLANE_W), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = CFG.GROUND_Y + isl.index * CFG.LAYER_GAP;
+    world.scene.add(mesh);
+    world.islands.push({
+      index: isl.index,
+      mesh,
+      y: mesh.position.y,
+      mask: isl.mask,
+      grid: dayData.grid,
+      landed: false,
+    });
+  });
+  return world.islands;
+}
 
 export function topStackY(n = CFG.ISLAND_COUNT) {
   return CFG.GROUND_Y + (n - 1) * CFG.LAYER_GAP;

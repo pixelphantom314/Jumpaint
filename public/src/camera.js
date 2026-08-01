@@ -8,16 +8,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CFG } from './config.js';
 
-export function applyFrustum(cam, renderer) {
+export function applyFrustum(cam, renderer, viewSize = CFG.ORTHO_VIEW) {
   const el = renderer.domElement;
   const aspect = el.clientWidth / Math.max(1, el.clientHeight);
-  const v = CFG.ORTHO_VIEW;
+  const v = viewSize;
   cam.left = -v * aspect;
   cam.right = v * aspect;
   cam.top = v;
   cam.bottom = -v;
   cam.near = 0.1;
-  cam.far = 2000;
+  cam.far = 4000;
   cam.updateProjectionMatrix();
 }
 
@@ -36,9 +36,9 @@ export function setIso(cam, target) {
   cam.updateProjectionMatrix();
 }
 
-export function createCameraRig(renderer, target) {
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000);
-  applyFrustum(cam, renderer);
+export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
+  applyFrustum(cam, renderer, viewSize);
   setIso(cam, target);
 
   const controls = new OrbitControls(cam, renderer.domElement);
@@ -48,7 +48,7 @@ export function createCameraRig(renderer, target) {
   controls.target.copy(target);
   controls.update();
 
-  return { cam, controls, target };
+  return { cam, controls, target, viewSize };
 }
 
 // TODO(Day4): explode()  — tween islands from coincident-at-ground to stacked, staggered.

@@ -3,7 +3,7 @@
 
 export const CFG = {
   // --- data / binning (mirrored by scripts/build_islands.py) ---
-  ISLAND_COUNT: 12,   // K target islands per day (bins). Range 8-16.
+  ISLAND_COUNT: 30,   // K target islands per day (bins).
   GRID_N:       16,   // gameplay super-cells per axis over the 256px canvas.
 
   // --- world / render ---
@@ -20,6 +20,8 @@ export const CFG = {
   ISO_PITCH: Math.atan(0.5),
   ISO_YAW:   Math.PI / 4,
   ORTHO_VIEW: 14,       // half-height (world units) the ortho frustum shows; smaller = zoomed in.
+  PLAY_VIEW:  6,        // tighter frustum while playing (follows the character).
+  FOLLOW_LERP: 0.15,    // camera-follow smoothing per frame.
   EXPLODE_MS: 1400,
   EXPLODE_STAGGER_MS: 90,
   LOCK_MS: 900,
@@ -36,8 +38,8 @@ export const CFG = {
   CRUSH_GRACE: 120,     // ms leeway before a crush registers.
 
   // --- content ---
-  DAYS: [500, 1086],    // pre-baked days shipped with the build (extend as baked).
-  START_DAY: 500,
+  DAYS: [1086, 500],    // pre-baked days shipped with the build (extend as baked).
+  START_DAY: 1086,
 };
 
 // Derived
