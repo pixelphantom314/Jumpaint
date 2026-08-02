@@ -70,6 +70,15 @@ export function setThirdPersonIso(cam, player, focus = new THREE.Vector3()) {
   cam.updateProjectionMatrix();
 }
 
+// Move the inspection camera and its orbit target together along world Y.
+// This is intentionally explicit because browser mouse-button mappings vary.
+export function panVertical(rig, amount) {
+  rig.target.y += amount;
+  rig.cam.position.y += amount;
+  rig.controls.target.y += amount;
+  rig.controls.update();
+}
+
 export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
   applyFrustum(cam, renderer, viewSize);
@@ -78,7 +87,11 @@ export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
   const controls = new OrbitControls(cam, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.enablePan = false;
+  // Keep orbit and zoom, but also allow the inspection camera to travel
+  // through the tall WIP stack after zooming in. Screen-space panning makes
+  // vertical drag map naturally to the visible level's Y direction.
+  controls.enablePan = true;
+  controls.screenSpacePanning = true;
   controls.target.copy(target);
   controls.update();
 

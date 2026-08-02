@@ -13,7 +13,9 @@ export function createFallScheduler(world, hooks = {}) {
   const initialY = layers.map((layer, i) => CFG.GROUND_Y + i * gap);
   let active = false;
   let nextGap = 0;
-  let timer = CFG.FALL_INTERVAL / 1000;
+  // Start immediately once inspection mode begins; subsequent gaps follow
+  // continuously as each previous gap settles.
+  let timer = 0;
   let tween = null;
 
   const setLayerY = (layer, y) => {
@@ -39,7 +41,7 @@ export function createFallScheduler(world, hooks = {}) {
   return {
     start() {
       active = true;
-      timer = CFG.FALL_INTERVAL / 1000;
+      timer = 0;
       hooks.onStart?.();
     },
     stop() { active = false; },
@@ -47,7 +49,7 @@ export function createFallScheduler(world, hooks = {}) {
       active = false;
       nextGap = 0;
       tween = null;
-      timer = CFG.FALL_INTERVAL / 1000;
+      timer = 0;
       layers.forEach((layer, i) => {
         layer.landed = false;
         setLayerY(layer, initialY[i]);
@@ -58,6 +60,8 @@ export function createFallScheduler(world, hooks = {}) {
       if (tween) {
         tween.elapsed += dt;
         const raw = Math.min(1, tween.elapsed / (CFG.FALL_DURATION / 1000));
+        // Smooth acceleration, constant-feeling middle, smooth landing.
+        // This keeps the underside and top face visually locked together.
         const eased = raw * raw * (3 - 2 * raw);
         for (let i = tween.from; i < layers.length; i++) {
           setLayerY(layers[i], tween.startY[i - tween.from] - gap * eased);
@@ -69,6 +73,7 @@ export function createFallScheduler(world, hooks = {}) {
           layers[tween.from - 1].landed = true;
           hooks.onFallComplete?.({ gap: tween.from - 1, from: tween.from });
           tween = null;
+          timer = 0;
         }
         return;
       }
@@ -80,7 +85,6 @@ export function createFallScheduler(world, hooks = {}) {
       timer -= dt;
       if (timer <= 0) {
         beginGapFall();
-        timer = CFG.FALL_INTERVAL / 1000;
       }
     },
     islandY(i) { return layers[i]?.mesh?.position.y ?? initialY[i] ?? CFG.GROUND_Y; },

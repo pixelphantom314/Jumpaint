@@ -30,6 +30,9 @@ export const CFG = {
   EXPLODE_MS: 1400,
   EXPLODE_STAGGER_MS: 90,
   LOCK_MS: 900,
+  // Temporary inspection mode: run WIP collapse without entering gameplay
+  // camera/player mode. Disable when character physics work resumes.
+  WORLD_PHYSICS_ONLY: true,
 
   // --- movement / physics ---
   PLAN_TIME: 30,
@@ -41,8 +44,8 @@ export const CFG = {
   FALL_Y: -14,
 
   // --- fall / difficulty (the main dial for feel) ---
-  FALL_INTERVAL: 6000,  // ms between gap-closes.
-  FALL_DURATION: 1200,  // ms for a group to descend one layer.
+  FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.
+  FALL_DURATION: 1700,  // ms for a group to descend one layer.
   CRUSH_GRACE: 120,     // ms leeway before a crush registers.
 
   // --- content ---

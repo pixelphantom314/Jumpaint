@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { CFG } from './config.js';
 import { createWorld, buildStack, buildPlaceholderStack } from './world.js?review53-2';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack } from './camera.js';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack, panVertical } from './camera.js';
 import { loadDay } from './data.js';
 import { createPlayer } from './player.js?review53-2';
 import { createFallScheduler } from './fall.js';
@@ -61,7 +61,6 @@ async function boot() {
     })
     : null;
   const fall = day ? createFallScheduler(world, {
-    onFallStart: ({ from }) => flash(`WIP ${from} falling to the canvas`),
     onComplete: () => flash('Canvas painted — all WIPs reached the bottom'),
   }) : null;
 
@@ -84,6 +83,12 @@ async function boot() {
     ArrowRight: [1, 0], KeyD: [1, 0],
   };
   window.addEventListener('keydown', (e) => {
+    if (state === STATE.ORBIT && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.code)) {
+      e.preventDefault();
+      const amount = e.code === 'ArrowUp' ? 0.5 : e.code === 'ArrowDown' ? -0.5 : e.code === 'PageUp' ? 2.5 : -2.5;
+      panVertical(rig, amount);
+      return;
+    }
     if (state === STATE.ORBIT && e.code === 'Enter' && player) {
       e.preventDefault(); startPlanning(); return;
     }
@@ -111,14 +116,19 @@ async function boot() {
       rig.controls.update();
     } else if (state === STATE.PLAY && player) {
       fall?.update(dt);
-      player.update(dt);
-      // camera follows the character
-      const p = player.worldPos();
-      tmp.set(p.x, p.y, p.z);
-      rig.target.lerp(tmp, CFG.FOLLOW_LERP);
-      setThirdPersonIso(rig.cam, rig.target);
-      updatePlayableVisibility();
-      if (player.atGoal()) finishPlay();
+      if (CFG.WORLD_PHYSICS_ONLY) {
+        // Physics inspection keeps the exploded-level orbit camera interactive.
+        rig.controls.update();
+      } else {
+        player.update(dt);
+        // Gameplay camera follows the character only in normal game mode.
+        const p = player.worldPos();
+        tmp.set(p.x, p.y, p.z);
+        rig.target.lerp(tmp, CFG.FOLLOW_LERP);
+        setThirdPersonIso(rig.cam, rig.target);
+        updatePlayableVisibility();
+        if (player.atGoal()) finishPlay();
+      }
     } else if (rig.controls.enabled) {
       rig.controls.update();
     }
@@ -139,6 +149,20 @@ async function boot() {
     planningActive = false;
     rig.controls.enabled = false;
     setTimer(0);
+    if (CFG.WORLD_PHYSICS_ONLY) {
+      // Inspection mode deliberately keeps the full exploded world visible.
+      // The collapse scheduler runs, but no player or close camera is used.
+      player.hide();
+      rig.controls.enabled = true;
+      world.ground.visible = true;
+      world.layers.forEach((o) => {
+        [o.mesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+      });
+      fall?.start();
+      setTimer(0);
+      setState(STATE.PLAY);
+      return;
+    }
     player.show();
     world.ground.visible = false;
     const p = player.worldPos();
@@ -185,8 +209,8 @@ async function boot() {
     const hint = document.getElementById('hint');
     if (!hint) return;
     hint.textContent =
-      s === STATE.ORBIT ? (planningActive ? 'Plan the route · camera locks when the timer ends' : (player ? 'Drag to inspect · ENTER to begin planning' : 'Drag to orbit'))
-      : s === STATE.PLAY ? 'WASD/Arrows jump · SPACE jump in place · O reopen the plan view'
+      s === STATE.ORBIT ? (planningActive ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · camera locks when timer ends' : (player ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · ENTER to begin planning' : 'Orbit / zoom'))
+      : s === STATE.PLAY ? (CFG.WORLD_PHYSICS_ONLY ? 'Drag to orbit · watching WIPs fall into the canvas' : 'WASD/Arrows jump · SPACE jump in place · O reopen the plan view')
       : '';
   }
 
