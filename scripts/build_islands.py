@@ -174,7 +174,11 @@ def solid_cells(cells):
 
 
 def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_platform, diag,
+<<<<<<< HEAD
          min_layer_fill, layer_mode, selected_ids=None, output_day=None):
+=======
+         min_layer_fill, layer_mode):
+>>>>>>> 4f31eba553e8e8f80840bf52ef125793933a93cb
     day_dir = os.path.join(data_dir, f"day_{day}")
     manifest = json.load(open(os.path.join(day_dir, "manifest.json"), encoding="utf-8"))
     cv = manifest["canvas"]
@@ -264,9 +268,12 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_
         # WALKABILITY = cumulative canvas-so-far (`final`) -> nested & climbable.
         flat, cells, stats = build_grid_mask(
             final, grid_n, min_cell_pixels, min_platform, dilate, fill, diag)
+<<<<<<< HEAD
         visible_flat, _, visible_stats = build_grid_mask(
             texture, grid_n, min_cell_pixels, min_platform, dilate, fill, diag)
         visible_spawn = visible_stats["spawn"] or stats["spawn"]
+=======
+>>>>>>> 4f31eba553e8e8f80840bf52ef125793933a93cb
         coverage = solid_cells(cells) / total_grid
 
         # LAYER qualification: a mostly-hollow layer does not become a platform.
@@ -310,8 +317,12 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_
             "coverage": round(solid_cells(cells) / total_grid, 3),
             "solid_cells": solid_cells(cells),
             "largest_platform": stats["largest_platform"],
+<<<<<<< HEAD
             "platforms": stats["platforms"], "spawn": stats["spawn"],
             "visual_mask": flat, "mask": flat,
+=======
+            "platforms": stats["platforms"], "mask": flat,
+>>>>>>> 4f31eba553e8e8f80840bf52ef125793933a93cb
         })
         dropped = len(bins) - 1
 
@@ -387,7 +398,11 @@ def main():
     bake(args.day, args.data, args.out, args.islands, args.grid,
          not args.no_dilate, not args.no_fill,
          args.min_cell_pixels, args.min_platform, args.conn == 8,
+<<<<<<< HEAD
          args.min_layer_fill, args.layer_mode, selected_ids, args.out_day)
+=======
+         args.min_layer_fill, args.layer_mode)
+>>>>>>> 4f31eba553e8e8f80840bf52ef125793933a93cb
 
 
 if __name__ == "__main__":
