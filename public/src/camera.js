@@ -36,6 +36,40 @@ export function setIso(cam, target) {
   cam.updateProjectionMatrix();
 }
 
+// Close, locked gameplay view. It looks down over the current platform
+// instead of framing the whole tower, so route planning ends when play begins.
+export function setOverPlatform(cam, target) {
+  const d = 200;
+  const p = CFG.ISO_PITCH;
+  const y = CFG.ISO_YAW;
+  cam.position.set(
+    target.x + d * Math.cos(p) * Math.sin(y),
+    target.y + d * Math.sin(p),
+    target.z + d * Math.cos(p) * Math.cos(y),
+  );
+  cam.up.set(0, 1, 0);
+  cam.lookAt(target);
+  cam.updateProjectionMatrix();
+}
+
+// Close third-person isometric view for play. The focus point is deliberately
+// ahead and above the player, which places the character in the lower third of
+// the frame and keeps the route immediately in front readable.
+export function setThirdPersonIso(cam, player, focus = new THREE.Vector3()) {
+  const d = 40;
+  const p = CFG.ISO_PITCH;
+  const y = CFG.ISO_YAW;
+  focus.copy(player).add(new THREE.Vector3(-2.2, 0.9, -2.2));
+  cam.position.set(
+    player.x + d * Math.cos(p) * Math.sin(y),
+    player.y + d * Math.sin(p) + 1.2,
+    player.z + d * Math.cos(p) * Math.cos(y),
+  );
+  cam.up.set(0, 1, 0);
+  cam.lookAt(focus);
+  cam.updateProjectionMatrix();
+}
+
 export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
   applyFrustum(cam, renderer, viewSize);

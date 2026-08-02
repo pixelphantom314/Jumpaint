@@ -5,10 +5,18 @@
 > BasePaint Hackathon 2026 · Track: *Art projects (games)* · Everything is [CC0](https://basepaint.xyz).
 
 Each BasePaint canvas is painted by hundreds of people over 24 hours. Canvas Collapse
-takes a day's contributions, stacks them as floating islands ordered by the time they were
+takes a day's contributions, stacks them as floating layers ordered by the time they were
 painted, and drops them one by one to rebuild the finished artwork. You're a tiny character
-standing on the newest island — hop **down** through the collapsing stack, land on the
+standing on an island inside the first layer — hop through the collapsing stack, land on the
 final layer alive, and your character gets painted into the completed canvas.
+
+### Layer vs. island
+
+- A **layer** is one time-ordered WIP slice in the vertical stack.
+- An **island** is one 4-connected cluster of adjacent solid cells inside a layer.
+- Empty cells are holes: the character can jump into them and fall.
+- The character starts on the center cell of the largest island in layer 0, not
+  necessarily at the geometric center of the canvas.
 
 **The hook:** the level geometry *is* the collaborative art. Where you can stand is
 literally where people painted. And because it's data-driven, **every past and future

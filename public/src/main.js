@@ -6,10 +6,10 @@
 
 import * as THREE from 'three';
 import { CFG } from './config.js';
-import { createWorld, buildStack, buildPlaceholderStack } from './world.js';
-import { createCameraRig, applyFrustum, setIso, frameStack } from './camera.js';
+import { createWorld, buildStack, buildPlaceholderStack } from './world.js?review53-1';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack } from './camera.js';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js';
+import { createPlayer } from './player.js?review53-1';
 // import { createFallScheduler } from './fall.js';
 // import { checkRules } from './rules.js';
 
@@ -33,13 +33,18 @@ async function boot() {
   // --- scene + world ---
   const scene = new THREE.Scene();
   const world = createWorld(scene);
+  // Keep sessions that still have an older cached world module compatible
+  // while the terminology migrates from `islands` to `layers`.
+  world.layers = world.layers || world.islands || [];
+  world.islands = world.islands || world.layers;
 
   // --- load the baked day (fall back to a placeholder stack if not baked) ---
   let day = null;
+  const requestedDay = new URLSearchParams(window.location.search).get('day') || CFG.START_DAY;
   try {
-    day = await loadDay(CFG.START_DAY);
+    day = await loadDay(requestedDay);
     await buildStack(world, day);
-    setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · ${world.islands.length} islands`);
+    setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
   } catch (err) {
     console.warn('[boot] no baked day, using placeholder stack:', err.message);
     buildPlaceholderStack(world);
@@ -47,13 +52,18 @@ async function boot() {
   }
 
   // --- character (only when we have real masks) ---
+  let planningLeft = 0;
+  let planningActive = false;
   const player = day
-    ? createPlayer(world, { onFell: () => flash('You fell — back to the first WIP') })
+    ? createPlayer(world, {
+      onFell: () => flash('You fell — back to the first WIP'),
+      onPlatformChanged: () => updatePlayableVisibility(),
+    })
     : null;
 
   // --- frame the camera on the ISLAND STACK only (centered + fit, true iso) ---
   const islandBox = new THREE.Box3();
-  world.islands.forEach((o) => islandBox.expandByObject(o.mesh));
+  world.layers.forEach((o) => islandBox.expandByObject(o.mesh));
   const rig = createCameraRig(renderer, islandBox.getCenter(new THREE.Vector3()));
   frameStack(rig, renderer, islandBox);
 
@@ -71,12 +81,11 @@ async function boot() {
   };
   window.addEventListener('keydown', (e) => {
     if (state === STATE.ORBIT && e.code === 'Enter' && player) {
-      e.preventDefault(); startPlay(); return;
+      e.preventDefault(); startPlanning(); return;
     }
     if (state !== STATE.PLAY || !player) return;
     if (KEYS[e.code]) { e.preventDefault(); player.move(...KEYS[e.code]); }
-    else if (e.code === 'Space') { e.preventDefault(); player.ascend(); }
-    else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { e.preventDefault(); player.descend(); }
+    else if (e.code === 'Space') { e.preventDefault(); player.jump(); }
     else if (e.code === 'KeyO' || e.code === 'Escape') { e.preventDefault(); toOrbit(); }
   });
 
@@ -91,35 +100,73 @@ async function boot() {
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta();
-    if (state === STATE.PLAY && player) {
+    if (state === STATE.ORBIT && planningActive) {
+      planningLeft = Math.max(0, planningLeft - dt);
+      setTimer(planningLeft);
+      if (planningLeft <= 0) lockPlay();
+      rig.controls.update();
+    } else if (state === STATE.PLAY && player) {
       player.update(dt);
       // camera follows the character
       const p = player.worldPos();
       tmp.set(p.x, p.y, p.z);
       rig.target.lerp(tmp, CFG.FOLLOW_LERP);
-      setIso(rig.cam, rig.target);
+      setThirdPersonIso(rig.cam, rig.target);
+      updatePlayableVisibility();
+      if (player.atGoal()) finishPlay();
     } else if (rig.controls.enabled) {
       rig.controls.update();
     }
     renderer.render(scene, rig.cam);
   });
 
-  function startPlay() {
-    rig.controls.enabled = false;
+  function startPlanning() {
+    planningActive = true;
+    planningLeft = CFG.PLAN_TIME;
     player.show();
+    world.ground.visible = true;
+    rig.controls.enabled = true;
+    setState(STATE.ORBIT);
+    setTimer(planningLeft);
+  }
+
+  function lockPlay() {
+    planningActive = false;
+    rig.controls.enabled = false;
+    setTimer(0);
+    player.show();
+    world.ground.visible = false;
     const p = player.worldPos();
     rig.target.set(p.x, p.y, p.z);
     rig.cam.zoom = 1;
     rig.viewSize = CFG.PLAY_VIEW;
     applyFrustum(rig.cam, renderer, rig.viewSize);
-    setIso(rig.cam, rig.target);
+    setThirdPersonIso(rig.cam, rig.target);
+    updatePlayableVisibility();
     setState(STATE.PLAY);
   }
 
   function toOrbit() {
+    planningActive = true;
+    planningLeft = CFG.PLAN_TIME;
     rig.controls.enabled = true;
+    player.hide();
+    world.ground.visible = true;
+    world.layers.forEach((o) => { o.mesh.visible = true; });
     frameStack(rig, renderer, islandBox); // re-center + fit the stack
+    setTimer(planningLeft);
     setState(STATE.ORBIT);
+  }
+
+  function updatePlayableVisibility() {
+    if (!player || state !== STATE.PLAY) return;
+    const current = player.state.layer;
+    world.layers.forEach((o) => { o.mesh.visible = o.index <= current + 1; });
+  }
+
+  function finishPlay() {
+    setState(STATE.WIN);
+    flash('Canvas complete — final WIP reached');
   }
 
   function setState(s) {
@@ -127,9 +174,16 @@ async function boot() {
     const hint = document.getElementById('hint');
     if (!hint) return;
     hint.textContent =
-      s === STATE.ORBIT ? (player ? 'Drag to orbit · ENTER to start' : 'Drag to orbit')
-      : s === STATE.PLAY ? 'WASD/Arrows move (step off = fall) · SPACE climb · SHIFT drop · O orbit'
+      s === STATE.ORBIT ? (planningActive ? 'Plan the route · camera locks when the timer ends' : (player ? 'Drag to inspect · ENTER to begin planning' : 'Drag to orbit'))
+      : s === STATE.PLAY ? 'WASD/Arrows jump · SPACE jump in place · O reopen the plan view'
       : '';
+  }
+
+  function setTimer(seconds) {
+    const el = document.getElementById('timer');
+    if (!el) return;
+    el.textContent = planningActive ? `PLAN ${Math.ceil(seconds)}s` : '';
+    el.style.opacity = planningActive ? '1' : '0';
   }
 
   let flashTimer = 0;

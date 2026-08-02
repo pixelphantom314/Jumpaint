@@ -27,7 +27,7 @@ export function loadPixelTexture(url) {
 // Consumes days/<day>/islands.json (see README "islands.json contract").
 export async function loadDay(day) {
   const base = `days/${day}`;
-  const res = await fetch(`${base}/islands.json`);
+  const res = await fetch(`${base}/islands.json?v=layer-model-2`, { cache: 'no-store' });
   if (!res.ok) {
     throw new Error(
       `No islands.json for day ${day} (${res.status}). ` +

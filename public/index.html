@@ -41,6 +41,11 @@
       background: rgba(7,62,177,0.35); border: 1px solid rgba(253,224,71,0.35);
       white-space: nowrap;
     }
+    #timer {
+      position: absolute; top: 78px; left: 22px;
+      font-size: 11px; color: var(--bp-accent); letter-spacing: 1px;
+      transition: opacity 160ms ease;
+    }
     .badge {
       position: absolute; top: 20px; right: 22px;
       font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing: 1px;
@@ -69,6 +74,7 @@
   <div id="hud">
     <div class="title">CANVAS <b>COLLAPSE</b></div>
     <div class="day" id="day-label">skeleton build · placeholder stack</div>
+    <div id="timer"></div>
     <div id="hint">Drag to orbit · SPACE to lock isometric</div>
     <div class="badge">BasePaint · Year 4 · CC0</div>
   </div>
@@ -83,7 +89,7 @@
   </div>
 
   <script type="module">
-    import './src/main.js';
+    import './src/main.js?v=review53-1';
     // Surface a boot failure instead of a blank screen.
     window.addEventListener('error', (e) => {
       if (String(e.message).match(/import|module|three/i)) {
