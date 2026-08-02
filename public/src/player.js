@@ -5,60 +5,29 @@
 // it drops to the first solid island below at that column; if there is none it
 // falls off the world and respawns on the first WIP.
 //
-// Grid -> world (plane is PLANE_W wide, centred at XZ origin, rotated -90deg
-// about X with texture flipY): gx -> +X, gy -> +Z, no mirroring:
-//   x = (gx - GRID_N/2 + 0.5) * CELL_W
-//   z = (gy - GRID_N/2 + 0.5) * CELL_W
-//   y = island.mesh.position.y + PLAYER_LIFT   (live Y -> rides a moving island)
+// The grid size is read from the LOADED DAY (islands.json `grid`), NOT from a
+// constant — so re-baking at a different --grid never desyncs the game.
 
 import * as THREE from 'three';
-import { CFG, CELL_W } from './config.js';
+import { CFG } from './config.js';
 
-const GRID = CFG.GRID_N;
-
-function isSolid(island, gx, gy) {
-  if (!island || !island.mask) return false;
-  if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) return false;
-  return island.mask[gy * GRID + gx] === '1';
-}
-
-function cellToWorld(gx, gy) {
-  return {
-    x: (gx - GRID / 2 + 0.5) * CELL_W,
-    z: (gy - GRID / 2 + 0.5) * CELL_W,
-  };
-}
-
-function findSpawnCell(island) {
-  const c = GRID / 2 - 0.5; // solid cell nearest the grid centre
-  let best = null;
-  let bestD = Infinity;
-  for (let gy = 0; gy < GRID; gy++) {
-    for (let gx = 0; gx < GRID; gx++) {
-      if (island.mask && island.mask[gy * GRID + gx] === '1') {
-        const d = (gx - c) ** 2 + (gy - c) ** 2;
-        if (d < bestD) { bestD = d; best = { gx, gy }; }
-      }
-    }
-  }
-  return best || { gx: Math.floor(c), gy: Math.floor(c) };
-}
-
-function makeCharacter() {
+function makeCharacter(u) {
+  // `u` = character sizing unit (world units), floored so it stays visible even
+  // on very fine grids where a cell is tiny.
   const group = new THREE.Group();
-  const h = CELL_W * 0.9;
+  const h = u * 0.9;
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(CELL_W * 0.5, h, CELL_W * 0.5),
+    new THREE.BoxGeometry(u * 0.5, h, u * 0.5),
     new THREE.MeshBasicMaterial({ color: CFG.ACCENT }),
   );
   body.position.y = h / 2;
   const head = new THREE.Mesh(
-    new THREE.BoxGeometry(CELL_W * 0.42, CELL_W * 0.42, CELL_W * 0.42),
+    new THREE.BoxGeometry(u * 0.42, u * 0.42, u * 0.42),
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
   );
-  head.position.y = h + CELL_W * 0.21;
+  head.position.y = h + u * 0.21;
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(CELL_W * 0.7, CELL_W * 0.7),
+    new THREE.PlaneGeometry(u * 0.7, u * 0.7),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }),
   );
   shadow.rotation.x = -Math.PI / 2;
@@ -68,11 +37,40 @@ function makeCharacter() {
 }
 
 export function createPlayer(world, hooks = {}) {
+  // Grid + cell size come from the baked day, so they always match the masks.
+  const grid = world.islands[0]?.grid || CFG.GRID_N;
+  const cellW = CFG.PLANE_W / grid;
+  const charUnit = Math.max(cellW, CFG.PLANE_W * 0.035); // keep the pawn visible
+
+  const isSolid = (island, gx, gy) => {
+    if (!island || !island.mask) return false;
+    if (gx < 0 || gy < 0 || gx >= grid || gy >= grid) return false;
+    return island.mask[gy * grid + gx] === '1';
+  };
+  const cellToWorld = (gx, gy) => ({
+    x: (gx - grid / 2 + 0.5) * cellW,
+    z: (gy - grid / 2 + 0.5) * cellW,
+  });
+  function findSpawnCell(island) {
+    const c = grid / 2 - 0.5; // solid cell nearest the grid centre
+    let best = null;
+    let bestD = Infinity;
+    for (let gy = 0; gy < grid; gy++) {
+      for (let gx = 0; gx < grid; gx++) {
+        if (island.mask && island.mask[gy * grid + gx] === '1') {
+          const d = (gx - c) ** 2 + (gy - c) ** 2;
+          if (d < bestD) { bestD = d; best = { gx, gy }; }
+        }
+      }
+    }
+    return best || { gx: Math.floor(c), gy: Math.floor(c) };
+  }
+
   // Start on the FIRST WIP (index 0, lowest island); goal is the LAST WIP (top).
   const startIndex = 0;
   const spawn = findSpawnCell(world.islands[startIndex]);
 
-  const group = makeCharacter();
+  const group = makeCharacter(charUnit);
   group.visible = false;
   world.scene.add(group);
 
@@ -108,7 +106,6 @@ export function createPlayer(world, hooks = {}) {
     state.hopping = true;
   }
 
-  // apply gravity to a horizontal step onto (nx,ny)
   function stepTo(nx, ny) {
     const cur = state.island;
     if (isSolid(world.islands[cur], nx, ny)) {
@@ -132,8 +129,8 @@ export function createPlayer(world, hooks = {}) {
   function ascend() {
     if (state.hopping) return;
     const above = state.island + 1;
-    if (above >= world.islands.length) return;                 // already on the final WIP
-    if (!isSolid(world.islands[above], state.cx, state.cy)) return; // no platform to climb onto
+    if (above >= world.islands.length) return;
+    if (!isSolid(world.islands[above], state.cx, state.cy)) return;
     startAnim(state.cx, state.cy, above, CFG.HOP_HEIGHT * 0.6, CFG.HOP_MS / 1000);
   }
 
@@ -174,6 +171,7 @@ export function createPlayer(world, hooks = {}) {
   return {
     group,
     state,
+    grid,
     update,
     move,
     ascend,

@@ -18,6 +18,10 @@ Binning strategy: coverage-weighted, time-ordered.
       * adjacency — a cell is standable only if it belongs to a connected cluster
         of >= min_platform cells (dispersed cells are dropped).
     Then dilate + fill enclosed holes so the qualified platform is comfortable.
+  - LAYER qualification (--min-layer-fill): a whole layer is dropped if its solid
+    fill ratio is too low (a hollow-island of mostly outlines). Its strokes roll
+    forward into the next solid-enough layer, so no art is lost and the island the
+    player spawns on is solid, not hollow.
 
 Pure Pillow, no numpy. Run from the repo root:
     python scripts/build_islands.py --day 1086 --islands 30
@@ -158,7 +162,8 @@ def solid_cells(cells):
     return sum(v for row in cells for v in row)
 
 
-def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_platform, diag):
+def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_platform, diag,
+         min_layer_fill, layer_mode):
     day_dir = os.path.join(data_dir, f"day_{day}")
     manifest = json.load(open(os.path.join(day_dir, "manifest.json"), encoding="utf-8"))
     cv = manifest["canvas"]
@@ -217,32 +222,80 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_
         if old.startswith("island_") and old.endswith(".png"):
             os.remove(os.path.join(out_dir, old))
 
+    total_grid = grid_n * grid_n
     final = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     islands = []
-    for i, b in enumerate(bins):
-        isl = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    seg = None                       # merge-mode accumulator (strokes since last kept)
+    seg_t0 = seg_strokes = seg_new = 0
+    dropped = 0
+    for b in bins:
+        delta = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         for s in b:
-            isl = Image.alpha_composite(isl, s["img"])
+            delta = Image.alpha_composite(delta, s["img"])
             final = Image.alpha_composite(final, s["img"])
-        fname = f"island_{i:02d}.png"
-        isl.save(os.path.join(out_dir, fname))
-        # Texture is this bin's delta (distinct look); WALKABILITY comes from the
-        # cumulative canvas-so-far (`final`), so each island's footprint is a
-        # superset of the one below -> a straight-up climb path always exists.
+        b_strokes = len(b)
+        b_new = sum(s["new"] for s in b)
+
+        if layer_mode == "merge":
+            if seg is None:
+                seg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                seg_t0 = b[0]["f"]["mint_ts"]
+                seg_strokes = seg_new = 0
+            seg = Image.alpha_composite(seg, delta)
+            seg_strokes += b_strokes
+            seg_new += b_new
+            texture, t0, strokes, new_px = seg, seg_t0, seg_strokes, seg_new
+        else:  # discard
+            texture, t0, strokes, new_px = delta, b[0]["f"]["mint_ts"], b_strokes, b_new
+
+        # WALKABILITY = cumulative canvas-so-far (`final`) -> nested & climbable.
         flat, cells, stats = build_grid_mask(
             final, grid_n, min_cell_pixels, min_platform, dilate, fill, diag)
+        coverage = solid_cells(cells) / total_grid
+
+        # LAYER qualification: a mostly-hollow layer does not become a platform.
+        #   merge   -> its strokes roll into the NEXT kept layer (no art lost)
+        #   discard -> dropped entirely as an island (strokes stay in the
+        #              cumulative walkable footprint + final canvas, not shown)
+        if coverage < min_layer_fill:
+            dropped += 1
+            continue
+
+        idx = len(islands)
+        fname = f"island_{idx:02d}.png"
+        texture.save(os.path.join(out_dir, fname))
         islands.append({
-            "index": i,
+            "index": idx,
             "file": fname,
-            "t0": b[0]["f"]["mint_ts"],
+            "t0": t0,
             "t1": b[-1]["f"]["mint_ts"],
-            "strokes": len(b),
-            "new_pixels": sum(s["new"] for s in b),
+            "strokes": strokes,
+            "new_pixels": new_px,
+            "coverage": round(coverage, 3),
             "solid_cells": solid_cells(cells),
             "largest_platform": stats["largest_platform"],
             "platforms": stats["platforms"],
             "mask": flat,
         })
+        seg = None
+
+    # fallback: threshold so high nothing qualified -> keep the finished canvas
+    if not islands:
+        flat, cells, stats = build_grid_mask(
+            final, grid_n, min_cell_pixels, min_platform, dilate, fill, diag)
+        final.save(os.path.join(out_dir, "island_00.png"))
+        islands.append({
+            "index": 0, "file": "island_00.png",
+            "t0": bins[0][0]["f"]["mint_ts"], "t1": bins[-1][-1]["f"]["mint_ts"],
+            "strokes": sum(len(b) for b in bins),
+            "new_pixels": sum(s["new"] for b in bins for s in b),
+            "coverage": round(solid_cells(cells) / total_grid, 3),
+            "solid_cells": solid_cells(cells),
+            "largest_platform": stats["largest_platform"],
+            "platforms": stats["platforms"], "mask": flat,
+        })
+        dropped = len(bins) - 1
+
     final.save(os.path.join(out_dir, "final.png"))
 
     out = {
@@ -252,24 +305,26 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_
         "dilated": bool(dilate),
         "qualify": {"min_cell_pixels": min_cell_pixels,
                     "min_platform": min_platform,
-                    "connectivity": 8 if diag else 4},
+                    "connectivity": 8 if diag else 4,
+                    "min_layer_fill": min_layer_fill,
+                    "layer_mode": layer_mode},
         "final": "final.png",
         "islands": islands,
     }
     with open(os.path.join(out_dir, "islands.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False)
 
-    unqualified = [isl for isl in islands if isl["largest_platform"] < min_platform]
-    print(f"[4/4] wrote {len(islands)} islands + final.png -> {out_dir}")
-    print(f"      qualification: cell>={min_cell_pixels}px, platform>={min_platform} "
+    covs = [i["coverage"] for i in islands]
+    print(f"[4/4] wrote {len(islands)} playable islands + final.png -> {out_dir}")
+    print(f"      cell/platform qualify: cell>={min_cell_pixels}px, platform>={min_platform} "
           f"connected cells ({'8' if diag else '4'}-adj)")
-    print(f"      platform size: "
-          f"{min(i['largest_platform'] for i in islands)}-"
-          f"{max(i['largest_platform'] for i in islands)} cells "
-          f"(median {sorted(i['largest_platform'] for i in islands)[len(islands)//2]})")
-    if unqualified:
-        print(f"      note: {len(unqualified)} island(s) have NO qualifying platform "
-              f"(indices {[t['index'] for t in unqualified]}) — dispersed only.")
+    if min_layer_fill > 0:
+        verb = "merged forward" if layer_mode == "merge" else "discarded"
+        print(f"      layer qualify: fill>={min_layer_fill:.0%} ({layer_mode}) -> {dropped} "
+              f"hollow layer(s) {verb} ({len(bins)} bins -> {len(islands)} islands)")
+    print(f"      kept fill: {min(covs):.0%}-{max(covs):.0%}   "
+          f"platform size: {min(i['largest_platform'] for i in islands)}-"
+          f"{max(i['largest_platform'] for i in islands)} cells")
     return out_dir
 
 
@@ -287,13 +342,20 @@ def main():
                     help="min connected cells to qualify as a standable platform (adjacency)")
     ap.add_argument("--conn", type=int, choices=(4, 8), default=8,
                     help="cell adjacency for connectivity (4 or 8)")
+    ap.add_argument("--min-layer-fill", type=float, default=0.0,
+                    help="disqualify a whole layer whose solid fill ratio is below this "
+                         "(0..1). e.g. 0.6 drops hollow early layers 0-1")
+    ap.add_argument("--layer-mode", choices=("merge", "discard"), default="merge",
+                    help="what to do with a disqualified layer: 'merge' its strokes into "
+                         "the next kept layer, or 'discard' it as a separate island")
     ap.add_argument("--data", default=os.path.join(REPO_ROOT, "data"))
     ap.add_argument("--out", default=os.path.join(REPO_ROOT, "public", "days"))
     args = ap.parse_args()
 
     bake(args.day, args.data, args.out, args.islands, args.grid,
          not args.no_dilate, not args.no_fill,
-         args.min_cell_pixels, args.min_platform, args.conn == 8)
+         args.min_cell_pixels, args.min_platform, args.conn == 8,
+         args.min_layer_fill, args.layer_mode)
 
 
 if __name__ == "__main__":
