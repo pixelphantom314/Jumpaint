@@ -6,11 +6,11 @@
 
 import * as THREE from 'three';
 import { CFG } from './config.js';
-import { createWorld, buildStack, buildPlaceholderStack } from './world.js?review53-1';
+import { createWorld, buildStack, buildPlaceholderStack } from './world.js?review53-2';
 import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack } from './camera.js';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?review53-1';
-// import { createFallScheduler } from './fall.js';
+import { createPlayer } from './player.js?review53-2';
+import { createFallScheduler } from './fall.js';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -60,6 +60,10 @@ async function boot() {
       onPlatformChanged: () => updatePlayableVisibility(),
     })
     : null;
+  const fall = day ? createFallScheduler(world, {
+    onFallStart: ({ from }) => flash(`WIP ${from} falling to the canvas`),
+    onComplete: () => flash('Canvas painted — all WIPs reached the bottom'),
+  }) : null;
 
   // --- frame the camera on the ISLAND STACK only (centered + fit, true iso) ---
   const islandBox = new THREE.Box3();
@@ -70,7 +74,7 @@ async function boot() {
   setState(STATE.ORBIT);
 
   // Dev hook.
-  window.CC = { THREE, scene, world, rig, renderer, day, player };
+  window.CC = { THREE, scene, world, rig, renderer, day, player, fall };
 
   // --- input ---
   const KEYS = {
@@ -106,6 +110,7 @@ async function boot() {
       if (planningLeft <= 0) lockPlay();
       rig.controls.update();
     } else if (state === STATE.PLAY && player) {
+      fall?.update(dt);
       player.update(dt);
       // camera follows the character
       const p = player.worldPos();
@@ -143,6 +148,7 @@ async function boot() {
     applyFrustum(rig.cam, renderer, rig.viewSize);
     setThirdPersonIso(rig.cam, rig.target);
     updatePlayableVisibility();
+    fall?.start();
     setState(STATE.PLAY);
   }
 
@@ -152,7 +158,9 @@ async function boot() {
     rig.controls.enabled = true;
     player.hide();
     world.ground.visible = true;
-    world.layers.forEach((o) => { o.mesh.visible = true; });
+    world.layers.forEach((o) => {
+      [o.mesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+    });
     frameStack(rig, renderer, islandBox); // re-center + fit the stack
     setTimer(planningLeft);
     setState(STATE.ORBIT);
@@ -161,7 +169,10 @@ async function boot() {
   function updatePlayableVisibility() {
     if (!player || state !== STATE.PLAY) return;
     const current = player.state.layer;
-    world.layers.forEach((o) => { o.mesh.visible = o.index <= current + 1; });
+    world.layers.forEach((o) => {
+      const visible = o.index <= current + 1;
+      [o.mesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = visible; });
+    });
   }
 
   function finishPlay() {

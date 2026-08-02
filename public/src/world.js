@@ -118,8 +118,9 @@ export async function buildStack(world, dayData) {
     bottom.rotation.x = -Math.PI / 2;
     bottom.position.y = mesh.position.y - depth;
     world.scene.add(bottom);
+    let side = null;
     if (silhouette) {
-      const side = new THREE.Mesh(silhouette, new THREE.MeshBasicMaterial({
+      side = new THREE.Mesh(silhouette, new THREE.MeshBasicMaterial({
         vertexColors: true,
         side: THREE.DoubleSide,
       }));
@@ -135,6 +136,8 @@ export async function buildStack(world, dayData) {
       spawn: isl.spawn,
       grid: dayData.grid,
       bottom,
+      side,
+      depth,
       landed: false,
     });
   });
