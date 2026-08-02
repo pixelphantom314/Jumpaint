@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { CFG } from './config.js';
 import { createWorld, buildStack, buildPlaceholderStack } from './world.js';
-import { createCameraRig, applyFrustum, setIso } from './camera.js';
+import { createCameraRig, applyFrustum, setIso, frameStack } from './camera.js';
 import { loadDay } from './data.js';
 import { createPlayer } from './player.js';
 // import { createFallScheduler } from './fall.js';
@@ -15,7 +15,11 @@ import { createPlayer } from './player.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
 
-boot();
+boot().catch((e) => {
+  console.error('[boot] failed:', e);
+  const el = document.getElementById('day-label');
+  if (el) el.textContent = 'BOOT ERROR: ' + (e && e.message ? e.message : e);
+});
 
 async function boot() {
   let state = STATE.LOADING;
@@ -24,7 +28,7 @@ async function boot() {
   const canvas = document.getElementById('game');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.setSize(window.innerWidth, window.innerHeight);
 
   // --- scene + world ---
   const scene = new THREE.Scene();
@@ -47,13 +51,11 @@ async function boot() {
     ? createPlayer(world, { onFell: () => flash('You fell — back to the first WIP') })
     : null;
 
-  // --- frame the camera on the actual stack (auto-fit) ---
-  const box = new THREE.Box3().setFromObject(scene);
-  const size = box.getSize(new THREE.Vector3());
-  const center = box.getCenter(new THREE.Vector3());
-  const fitView = Math.max(size.x, size.y, size.z) * 0.62;
-  const rig = createCameraRig(renderer, center.clone(), fitView);
-  applyFrustum(rig.cam, renderer, fitView);
+  // --- frame the camera on the ISLAND STACK only (centered + fit, true iso) ---
+  const islandBox = new THREE.Box3();
+  world.islands.forEach((o) => islandBox.expandByObject(o.mesh));
+  const rig = createCameraRig(renderer, islandBox.getCenter(new THREE.Vector3()));
+  frameStack(rig, renderer, islandBox);
 
   setState(STATE.ORBIT);
 
@@ -79,8 +81,9 @@ async function boot() {
   });
 
   window.addEventListener('resize', () => {
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
-    applyFrustum(rig.cam, renderer, rig.viewSize);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    if (state === STATE.PLAY) applyFrustum(rig.cam, renderer, rig.viewSize);
+    else frameStack(rig, renderer, islandBox); // keep the world centered + fit
   });
 
   // --- loop ---
@@ -106,6 +109,7 @@ async function boot() {
     player.show();
     const p = player.worldPos();
     rig.target.set(p.x, p.y, p.z);
+    rig.cam.zoom = 1;
     rig.viewSize = CFG.PLAY_VIEW;
     applyFrustum(rig.cam, renderer, rig.viewSize);
     setIso(rig.cam, rig.target);
@@ -113,13 +117,8 @@ async function boot() {
   }
 
   function toOrbit() {
-    rig.viewSize = fitView;
-    applyFrustum(rig.cam, renderer, rig.viewSize);
-    rig.target.copy(center);
-    setIso(rig.cam, rig.target);
-    rig.controls.target.copy(center);
     rig.controls.enabled = true;
-    rig.controls.update();
+    frameStack(rig, renderer, islandBox); // re-center + fit the stack
     setState(STATE.ORBIT);
   }
 

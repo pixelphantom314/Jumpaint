@@ -51,5 +51,33 @@ export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
   return { cam, controls, target, viewSize };
 }
 
+// Center + fit the whole island stack in the ortho frustum at the true iso angle.
+// Deterministic: does not depend on window size at boot or on OrbitControls state.
+export function frameStack(rig, renderer, box, margin = 1.15) {
+  const cam = rig.cam;
+  const center = box.getCenter(new THREE.Vector3());
+  rig.target.copy(center);
+  cam.zoom = 1;
+  setIso(cam, center); // authoritative iso orientation + position
+  cam.updateMatrixWorld();
+
+  // fit: bound the stack's 8 corners in view space
+  const { min, max } = box;
+  const v = new THREE.Vector3();
+  let halfX = 0;
+  let halfY = 0;
+  for (let i = 0; i < 8; i++) {
+    v.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z);
+    v.applyMatrix4(cam.matrixWorldInverse);
+    halfX = Math.max(halfX, Math.abs(v.x));
+    halfY = Math.max(halfY, Math.abs(v.y));
+  }
+  const el = renderer.domElement;
+  const aspect = el.clientWidth / Math.max(1, el.clientHeight);
+  rig.viewSize = Math.max(halfY, halfX / aspect) * margin;
+  applyFrustum(cam, renderer, rig.viewSize);
+  if (rig.controls) { rig.controls.target.copy(center); rig.controls.update(); }
+}
+
 // TODO(Day4): explode()  — tween islands from coincident-at-ground to stacked, staggered.
 // TODO(Day4): lockToIso() — animate position/quaternion/zoom to the iso rig, then disable controls.

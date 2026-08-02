@@ -4,7 +4,7 @@
 export const CFG = {
   // --- data / binning (mirrored by scripts/build_islands.py) ---
   ISLAND_COUNT: 30,   // K target islands per day (bins).
-  GRID_N:       16,   // gameplay super-cells per axis over the 256px canvas.
+  GRID_N:       64,   // gameplay super-cells per axis over the 256px canvas.
 
   // --- world / render ---
   PLANE_W:   10,        // world size of one 256px island plane.

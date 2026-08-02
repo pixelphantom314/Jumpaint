@@ -12,9 +12,12 @@ Binning strategy: coverage-weighted, time-ordered.
     chunk of *visible* progress.
   - Greedy sweep in time order; close a bin when it hits total_new / K.
   - Composite each bin's PNGs (later over earlier) into one island texture.
-  - Derive a GRID_N x GRID_N solidity "mask" (a super-cell is solid if any
-    pixel in it is painted) -> where the art is == where you can stand.
-  - Dilate the mask by one cell so lone strokes are still standable.
+  - Derive a GRID_N x GRID_N walkable "mask" qualified two ways so an island is
+    a real PLATFORM, not scattered specks:
+      * density  — a cell counts as solid only with >= min_cell_pixels of paint;
+      * adjacency — a cell is standable only if it belongs to a connected cluster
+        of >= min_platform cells (dispersed cells are dropped).
+    Then dilate + fill enclosed holes so the qualified platform is comfortable.
 
 Pure Pillow, no numpy. Run from the repo root:
     python scripts/build_islands.py --day 1086 --islands 30
@@ -60,18 +63,80 @@ def fill_holes(cells, n):
              for x in range(n)] for y in range(n)]
 
 
-def build_grid_mask(island_rgba, grid_n, dilate, fill):
-    """Downsample the island's coverage to a grid_n x grid_n solidity grid."""
+def cell_pixel_counts(alpha_bin, n):
+    """Exact painted-pixel count per grid cell (C-speed histogram per block)."""
+    w, h = alpha_bin.size
+    cw, ch = w // n, h // n
+    counts = [[0] * n for _ in range(n)]
+    for gy in range(n):
+        top = gy * ch
+        for gx in range(n):
+            block = alpha_bin.crop((gx * cw, top, gx * cw + cw, top + ch))
+            counts[gy][gx] = sum(block.histogram()[1:])  # non-zero (painted) pixels
+    return counts
+
+
+def connected_components(cells, n, diag=True):
+    """Label connected components of solid (1) cells. Returns a list of components,
+    each a list of (y, x). diag=True uses 8-neighbour adjacency, else 4-neighbour."""
+    nbrs = (((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+            if diag else ((-1, 0), (1, 0), (0, -1), (0, 1)))
+    seen = [[False] * n for _ in range(n)]
+    comps = []
+    for y in range(n):
+        for x in range(n):
+            if not cells[y][x] or seen[y][x]:
+                continue
+            stack, comp = [(y, x)], []
+            seen[y][x] = True
+            while stack:
+                cy, cx = stack.pop()
+                comp.append((cy, cx))
+                for dy, dx in nbrs:
+                    ny, nx = cy + dy, cx + dx
+                    if 0 <= ny < n and 0 <= nx < n and cells[ny][nx] and not seen[ny][nx]:
+                        seen[ny][nx] = True
+                        stack.append((ny, nx))
+            comps.append(comp)
+    return comps
+
+
+def keep_platforms(cells, n, min_size, diag=True):
+    """Adjacency qualification: keep only solid cells that belong to a connected
+    cluster of at least `min_size` cells. Dispersed specks (which don't form a
+    platform) are dropped. Returns (new_cells, kept_components)."""
+    kept = [c for c in connected_components(cells, n, diag) if len(c) >= min_size]
+    out = [[0] * n for _ in range(n)]
+    for comp in kept:
+        for (y, x) in comp:
+            out[y][x] = 1
+    return out, kept
+
+
+def build_grid_mask(island_rgba, grid_n, min_cell_pixels, min_platform, dilate, fill, diag=True):
+    """Downsample coverage to a grid_n x grid_n PLATFORM mask, qualified by both
+    density (>= min_cell_pixels painted pixels per cell) AND adjacency (a cell is
+    standable only if it belongs to a connected cluster of >= min_platform cells).
+    Returns (flat_mask, cells, stats)."""
     a = binarize_alpha(island_rgba)
-    small = a.resize((grid_n, grid_n), Image.BOX)  # any painted px in a cell -> >0
-    cells = [[1 if small.getpixel((x, y)) > 0 else 0 for x in range(grid_n)]
+    counts = cell_pixel_counts(a, grid_n)
+    # (1) density — a cell needs real paint, not one stray pixel
+    cells = [[1 if counts[y][x] >= min_cell_pixels else 0 for x in range(grid_n)]
              for y in range(grid_n)]
+    # (2) adjacency — drop dispersed cells that don't build a platform
+    cells, _ = keep_platforms(cells, grid_n, min_platform, diag)
+    # (3) pad + fill so the qualified platform is comfortably standable
     if dilate:
         cells = dilate_grid(cells, grid_n)
     if fill:
         cells = fill_holes(cells, grid_n)
-    # row-major flatten -> "0110...1"
-    return "".join(str(cells[y][x]) for y in range(grid_n) for x in range(grid_n)), cells
+    comps = connected_components(cells, grid_n, diag)
+    stats = {
+        "largest_platform": max((len(c) for c in comps), default=0),
+        "platforms": len(comps),
+    }
+    flat = "".join(str(cells[y][x]) for y in range(grid_n) for x in range(grid_n))
+    return flat, cells, stats
 
 
 def dilate_grid(cells, n):
@@ -93,7 +158,7 @@ def solid_cells(cells):
     return sum(v for row in cells for v in row)
 
 
-def bake(day, data_dir, out_root, k, grid_n, dilate, fill):
+def bake(day, data_dir, out_root, k, grid_n, dilate, fill, min_cell_pixels, min_platform, diag):
     day_dir = os.path.join(data_dir, f"day_{day}")
     manifest = json.load(open(os.path.join(day_dir, "manifest.json"), encoding="utf-8"))
     cv = manifest["canvas"]
@@ -164,7 +229,8 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill):
         # Texture is this bin's delta (distinct look); WALKABILITY comes from the
         # cumulative canvas-so-far (`final`), so each island's footprint is a
         # superset of the one below -> a straight-up climb path always exists.
-        flat, cells = build_grid_mask(final, grid_n, dilate, fill)
+        flat, cells, stats = build_grid_mask(
+            final, grid_n, min_cell_pixels, min_platform, dilate, fill, diag)
         islands.append({
             "index": i,
             "file": fname,
@@ -173,6 +239,8 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill):
             "strokes": len(b),
             "new_pixels": sum(s["new"] for s in b),
             "solid_cells": solid_cells(cells),
+            "largest_platform": stats["largest_platform"],
+            "platforms": stats["platforms"],
             "mask": flat,
         })
     final.save(os.path.join(out_dir, "final.png"))
@@ -182,18 +250,26 @@ def bake(day, data_dir, out_root, k, grid_n, dilate, fill):
         "palette": manifest.get("palette", []),
         "grid": grid_n,
         "dilated": bool(dilate),
+        "qualify": {"min_cell_pixels": min_cell_pixels,
+                    "min_platform": min_platform,
+                    "connectivity": 8 if diag else 4},
         "final": "final.png",
         "islands": islands,
     }
     with open(os.path.join(out_dir, "islands.json"), "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False)
 
-    thin = [isl for isl in islands if isl["solid_cells"] <= 1]
+    unqualified = [isl for isl in islands if isl["largest_platform"] < min_platform]
     print(f"[4/4] wrote {len(islands)} islands + final.png -> {out_dir}")
-    if thin:
-        print(f"      note: {len(thin)} island(s) have <=1 standable cell "
-              f"(indices {[t['index'] for t in thin]}) — fine for viewing, "
-              f"tune for playability later.")
+    print(f"      qualification: cell>={min_cell_pixels}px, platform>={min_platform} "
+          f"connected cells ({'8' if diag else '4'}-adj)")
+    print(f"      platform size: "
+          f"{min(i['largest_platform'] for i in islands)}-"
+          f"{max(i['largest_platform'] for i in islands)} cells "
+          f"(median {sorted(i['largest_platform'] for i in islands)[len(islands)//2]})")
+    if unqualified:
+        print(f"      note: {len(unqualified)} island(s) have NO qualifying platform "
+              f"(indices {[t['index'] for t in unqualified]}) — dispersed only.")
     return out_dir
 
 
@@ -205,12 +281,19 @@ def main():
     ap.add_argument("--grid", type=int, default=16, help="gameplay super-cells per axis")
     ap.add_argument("--no-dilate", action="store_true", help="disable mask dilation")
     ap.add_argument("--no-fill", action="store_true", help="disable enclosed-hole filling")
+    ap.add_argument("--min-cell-pixels", type=int, default=4,
+                    help="painted pixels a cell needs to count as solid (density)")
+    ap.add_argument("--min-platform", type=int, default=4,
+                    help="min connected cells to qualify as a standable platform (adjacency)")
+    ap.add_argument("--conn", type=int, choices=(4, 8), default=8,
+                    help="cell adjacency for connectivity (4 or 8)")
     ap.add_argument("--data", default=os.path.join(REPO_ROOT, "data"))
     ap.add_argument("--out", default=os.path.join(REPO_ROOT, "public", "days"))
     args = ap.parse_args()
 
     bake(args.day, args.data, args.out, args.islands, args.grid,
-         not args.no_dilate, not args.no_fill)
+         not args.no_dilate, not args.no_fill,
+         args.min_cell_pixels, args.min_platform, args.conn == 8)
 
 
 if __name__ == "__main__":
