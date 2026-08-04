@@ -5,12 +5,13 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?respawn-transition-23';
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?respawn-transition-23';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?respawn-transition-23';
+import { CFG } from './config.js?solvability-25';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?solvability-25';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?respawn-transition-23';
-import { createFallScheduler } from './fall.js?respawn-transition-23';
+import { createPlayer } from './player.js?solvability-25';
+import { createFallScheduler } from './fall.js?solvability-25';
+import { analyzeWorld } from './solvability.js?solvability-33-revert';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -25,17 +26,20 @@ async function boot() {
   let state = STATE.LOADING;
   const params = new URLSearchParams(window.location.search);
   const requestedMode = params.get('mode');
-  const mode = ['world', 'character', 'test', 'game'].includes(requestedMode) ? requestedMode : 'game';
+  const mode = ['world', 'character', 'test', 'solvability', 'game'].includes(requestedMode) ? requestedMode : 'game';
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
   const physicsTest = mode === 'test';
-  const characterPhysics = characterInspection || physicsTest;
+  const solvabilityTest = mode === 'solvability';
+  const characterPhysics = characterInspection || physicsTest || solvabilityTest;
 
   // --- renderer ---
   const canvas = document.getElementById('game');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  const layerRaycaster = new THREE.Raycaster();
+  const layerPointer = new THREE.Vector2();
 
   // --- scene + world ---
   const scene = new THREE.Scene();
@@ -52,7 +56,8 @@ async function boot() {
     day = await loadDay(requestedDay);
     if (characterInspection) buildCharacterTestArena(world, day.grid);
     else await buildStack(world, day);
-    setDayLabel(characterInspection
+    if (solvabilityTest) setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · WORLD SOLVABILITY TEST · ${world.layers.length} LAYERS`);
+    else setDayLabel(characterInspection
       ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
       : physicsTest
         ? `Day ${day.canvas.day} · ${day.canvas.theme} · REAL PHYSICS TEST · ${world.layers.length} LAYERS`
@@ -62,6 +67,12 @@ async function boot() {
     buildPlaceholderStack(world);
     setDayLabel(`placeholder stack · ${err.message}`);
   }
+
+  const solvability = solvabilityTest && day ? analyzeWorld(world, CFG) : null;
+  if (solvabilityTest && solvability) {
+    setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · WORLD SOLVABILITY TEST · ${solvability.layers} LAYERS`);
+  }
+  renderSolvabilityReport(solvability);
 
   // --- character (only when we have real masks) ---
   let planningLeft = 0;
@@ -122,7 +133,7 @@ async function boot() {
           ? ['PageUp', 'PageDown', 'KeyR', 'KeyF', 'r', 'f']
           : ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'];
     if ((state === STATE.ORBIT || (state === STATE.PLAY
-      && (worldInspection || characterInspection || physicsTest)))
+      && (worldInspection || characterInspection || physicsTest || solvabilityTest)))
       && cameraVerticalKeys.includes(verticalKey)) {
       e.preventDefault();
       const amount = ['ArrowUp', 'KeyW', 'w', 'PageUp', 'KeyR', 'r'].includes(verticalKey)
@@ -164,6 +175,18 @@ async function boot() {
   });
   window.addEventListener('keyup', (e) => heldKeys.delete(e.code));
 
+  // TEST S starts in the orbit/planning view. Let the reviewer identify a
+  // visible WIP before pressing ENTER, without changing the camera state.
+  // Use click instead of pointerup: OrbitControls also listens to pointer
+  // events and may move the release event away from the canvas during a drag.
+  // A normal click is still suppressed by the browser when the pointer moved,
+  // so orbit dragging remains orbit dragging rather than selecting a WIP.
+  canvas.addEventListener('click', (event) => {
+    if (solvabilityTest && state === STATE.ORBIT && !planningActive) {
+      pickSolvabilityLayer(event);
+    }
+  });
+
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     if (state === STATE.PLAY) applyFrustum(rig.cam, renderer, rig.viewSize);
@@ -200,9 +223,9 @@ async function boot() {
           tmp.set(p.x, p.y, p.z);
           rig.target.lerp(tmp, CFG.FOLLOW_LERP);
           setThirdPersonIso(rig.cam, tmp, cameraFacing);
-        } else if (physicsTest) {
-          // TEST mode keeps the full physics scene inspectable. OrbitControls
-          // owns the camera here, while Arrow keys still control the player.
+        } else if (physicsTest || solvabilityTest) {
+          // TEST and TEST S keep the full physics scene inspectable.
+          // OrbitControls owns the camera while Arrow keys control the player.
           rig.controls.update();
         } else {
           rig.controls.update();
@@ -243,12 +266,12 @@ async function boot() {
     planningActive = false;
     rig.controls.enabled = false;
     setTimer(0);
-    if (worldInspection || characterInspection || physicsTest) {
+    if (worldInspection || characterInspection || physicsTest || solvabilityTest) {
       // Inspection modes keep the full exploded world visible. The character
       // sandbox updates the player but deliberately does not start collapse.
       // Keep the character rendered during inspection as well; this prevents
       // the collapse transition from making the player appear to disappear.
-      if (characterInspection || physicsTest) player.show();
+      if (characterInspection || physicsTest || solvabilityTest) player.show();
       else player.hide();
       if (characterInspection) rig.controls.enabled = false;
       else enableInspectionCamera();
@@ -266,9 +289,9 @@ async function boot() {
         rig.viewSize = CFG.PLAY_VIEW;
         applyFrustum(rig.cam, renderer, rig.viewSize);
         setThirdPersonIso(rig.cam, rig.target, cameraFacing);
-      } else if (physicsTest) {
-        // TEST mode is the real physics scene with a manually orbitable full
-        // level camera, so the player and falling layers remain visible.
+      } else if (physicsTest || solvabilityTest) {
+        // TEST and TEST S use the real physics scene with a manually orbitable
+        // full-level camera, so the report, player, and WIPs remain visible.
         frameStack(rig, renderer, islandBox);
         enableInspectionCamera();
       } else {
@@ -277,7 +300,7 @@ async function boot() {
         frameStack(rig, renderer, islandBox);
         enableInspectionCamera();
       }
-      if (worldInspection || physicsTest) fall?.start();
+      if (worldInspection || physicsTest || solvabilityTest) fall?.start();
       setTimer(0);
       setState(STATE.PLAY);
       return;
@@ -319,9 +342,46 @@ async function boot() {
     rig.controls.update();
   }
 
+  function pickSolvabilityLayer(event) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    layerPointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    layerPointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    layerRaycaster.setFromCamera(layerPointer, rig.cam);
+
+    const pickables = [];
+    const pickableLayers = new Map();
+    const topMeshes = new Set();
+    for (const layer of world.layers) {
+      for (const part of [layer.mesh, layer.tileMesh, layer.side, layer.bottom]) {
+        if (!part) continue;
+        pickables.push(part);
+        pickableLayers.set(part, layer);
+        if (part === layer.mesh) topMeshes.add(part);
+      }
+    }
+    const hits = layerRaycaster.intersectObjects(pickables, false);
+    const grid = day?.grid || CFG.GRID_N;
+    const cellW = CFG.PLANE_W / grid;
+    for (const hit of hits) {
+      const layer = pickableLayers.get(hit.object);
+      if (!layer) continue;
+      // Top planes are geometrically full rectangles, so reject transparent
+      // cells. Side/bottom geometry is already generated only from solid data.
+      if (topMeshes.has(hit.object)) {
+        const gx = Math.max(0, Math.min(grid - 1, Math.floor(hit.point.x / cellW + grid / 2)));
+        const gy = Math.max(0, Math.min(grid - 1, Math.floor(hit.point.z / cellW + grid / 2)));
+        if (layer.mask?.[gy * grid + gx] !== '1') continue;
+      }
+      flash(`Layer ${layer.index}`);
+      return;
+    }
+    flash('No island at pointer');
+  }
+
   function updatePlayableVisibility() {
     if (!player || state !== STATE.PLAY) return;
-    if (worldInspection || characterInspection || physicsTest) {
+    if (worldInspection || characterInspection || physicsTest || solvabilityTest) {
       world.layers.forEach((o) => {
         [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
       });
@@ -349,6 +409,8 @@ async function boot() {
         ? 'WORLD PHYSICS · Drag to orbit · watching WIPs fall into the canvas'
         : characterInspection
           ? 'CHARACTER PHYSICS · Arrow keys character · SPACE jump · WASD camera heading · O opens orbit view'
+          : solvabilityTest
+            ? 'TEST S · solvability report · Arrow keys character · SPACE jump · Drag to orbit/zoom'
           : physicsTest
             ? 'PHYSICS TEST · Arrow keys character · SPACE jump · Drag to orbit/zoom · O opens plan view'
             : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
@@ -369,6 +431,31 @@ async function boot() {
     hint.textContent = msg;
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => setState(state), 1500);
+  }
+
+  function renderSolvabilityReport(report) {
+    const panel = document.getElementById('solvability-report');
+    if (!panel) return;
+    if (!report) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    panel.className = report.valid ? 'pass' : 'fail';
+    const status = report.valid ? 'SOLVABLE · PASS' : 'SOLVABILITY BLOCKED · REVIEW';
+    const route = report.firstBlocked
+      ? `first blocked transfer: layer ${report.firstBlocked.from} → ${report.firstBlocked.to}`
+      : 'route reaches the final layer';
+    const issues = report.issues.length
+      ? `\n${report.issues.slice(0, 3).map((issue) => `• ${issue}`).join('\n')}`
+      : '';
+    const layerSummary = report.sourceLayers && report.sourceLayers !== report.layers
+      ? `${report.sourceLayers} source layers → ${report.layers} playable layers`
+      : `${report.layers} layers`;
+    const optional = report.skippedLayers?.length
+      ? `\nretained optional layers: ${report.skippedLayers.slice(0, 12).map(({ layer, wip }) => `${layer} (WIP ${wip})`).join(', ')}${report.skippedLayers.length > 12 ? `, +${report.skippedLayers.length - 12} more` : ''}`
+      : '';
+    panel.textContent = `${status}\n${layerSummary} · ${report.solidLayers} solid · ${report.totalIslands} islands\n${route}${optional}${issues}`;
   }
 }
 

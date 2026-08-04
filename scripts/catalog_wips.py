@@ -7,6 +7,7 @@ The catalog deliberately separates three decisions:
 
 Usage:
     python scripts/catalog_wips.py --day 1086 --init-review
+    python scripts/catalog_wips.py --day 1086 --reviewed-only --png-only
 
 Outputs:
     data/day_1086/wip_catalog.json
@@ -85,7 +86,7 @@ def features(mask, previous):
     }
 
 
-def make_contact_sheet(entries, folder, out_path):
+def make_contact_sheet(entries, folder, out_path, layer_by_wip=None):
     thumb = 96
     label_h = 20
     cols = 10
@@ -98,7 +99,10 @@ def make_contact_sheet(entries, folder, out_path):
         img = Image.open(os.path.join(folder, entry["file"])).convert("RGBA")
         img.thumbnail((thumb, thumb), Image.Resampling.NEAREST)
         sheet.alpha_composite(img, (x + (thumb - img.width) // 2, y + (thumb - img.height) // 2))
-        draw.text((x + 3, y + thumb), str(entry["id"]), fill=(253, 224, 71, 255))
+        label = str(entry["id"])
+        if layer_by_wip is not None and entry["id"] in layer_by_wip:
+            label = f"WIP {entry['id']} / L{layer_by_wip[entry['id']]}"
+        draw.text((x + 3, y + thumb), label, fill=(253, 224, 71, 255))
     sheet.save(out_path)
 
 
@@ -108,6 +112,10 @@ def main():
     ap.add_argument("--data", default=os.path.join(ROOT, "data"))
     ap.add_argument("--init-review", action="store_true",
                     help="copy source WIPs into review_wips/<id>.png")
+    ap.add_argument("--reviewed-only", action="store_true",
+                    help="build the contact sheet from WIPs present in review_wips/")
+    ap.add_argument("--png-only", action="store_true",
+                    help="write only the contact sheet; preserve existing JSON/CSV catalog files")
     args = ap.parse_args()
 
     folder = os.path.join(os.path.abspath(args.data), f"day_{args.day}")
@@ -153,24 +161,45 @@ def main():
         "levels": [],
         "wips": entries,
     }
-    with open(os.path.join(folder, "wip_catalog.json"), "w", encoding="utf-8") as fh:
-        json.dump(catalog, fh, indent=2, ensure_ascii=False)
+    if not args.png_only:
+        with open(os.path.join(folder, "wip_catalog.json"), "w", encoding="utf-8") as fh:
+            json.dump(catalog, fh, indent=2, ensure_ascii=False)
 
-    csv_fields = ["id", "file", "order", "timestamp", "pixels", "new_pixels",
-                  "bbox_fill", "components_4", "largest_component",
-                  "largest_component_ratio", "touches_canvas_edge"]
-    with open(os.path.join(folder, "wip_catalog.csv"), "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=csv_fields)
-        writer.writeheader()
-        for item in entries:
-            row = {key: item.get(key, "") for key in ("id", "file", "order", "timestamp")}
-            row.update(item["features"])
-            writer.writerow({key: row.get(key, "") for key in csv_fields})
+    if not args.png_only:
+        csv_fields = ["id", "file", "order", "timestamp", "pixels", "new_pixels",
+                      "bbox_fill", "components_4", "largest_component",
+                      "largest_component_ratio", "touches_canvas_edge"]
+        with open(os.path.join(folder, "wip_catalog.csv"), "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=csv_fields)
+            writer.writeheader()
+            for item in entries:
+                row = {key: item.get(key, "") for key in ("id", "file", "order", "timestamp")}
+                row.update(item["features"])
+                writer.writerow({key: row.get(key, "") for key in csv_fields})
 
-    make_contact_sheet(entries, folder, os.path.join(folder, "wip_catalog.png"))
-    print(f"[ok] catalogued {len(entries)} WIPs")
-    print(f"     JSON: {os.path.join(folder, 'wip_catalog.json')}")
-    print(f"     CSV:  {os.path.join(folder, 'wip_catalog.csv')}")
+    if args.reviewed_only:
+        reviewed_ids = {
+            int(os.path.splitext(name)[0])
+            for name in os.listdir(review_dir)
+            if name.lower().endswith(".png") and os.path.splitext(name)[0].isdigit()
+        }
+        sheet_entries = [entry for entry in entries if entry["id"] in reviewed_ids]
+    else:
+        sheet_entries = entries
+    layer_by_wip = (
+        {entry["id"]: layer for layer, entry in enumerate(sheet_entries)}
+        if args.reviewed_only else None
+    )
+    make_contact_sheet(
+        sheet_entries,
+        folder,
+        os.path.join(folder, "wip_catalog.png"),
+        layer_by_wip=layer_by_wip,
+    )
+    print(f"[ok] catalogued {len(entries)} WIPs; contact sheet contains {len(sheet_entries)}")
+    if not args.png_only:
+        print(f"     JSON: {os.path.join(folder, 'wip_catalog.json')}")
+        print(f"     CSV:  {os.path.join(folder, 'wip_catalog.csv')}")
     print(f"     sheet:{os.path.join(folder, 'wip_catalog.png')}")
     if args.init_review:
         print(f"     review:{review_dir}\\<id>.png")
