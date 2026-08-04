@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { CFG } from './config.js?paint-1';
 import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack, buildDrawnLayer } from './world.js?paint-1';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
+import { createCameraRig, applyFrustum, setIso, setFlat, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
 import { loadDay } from './data.js';
 import { createPlayer } from './player.js?paint-1';
 import { createFallScheduler } from './fall.js?paint-1';
@@ -24,6 +24,20 @@ boot().catch((e) => {
 async function boot() {
   let state = STATE.LOADING;
   const params = new URLSearchParams(window.location.search);
+  const requestedDayParam = params.get('day');
+  const introTourRequested = params.get('intro') === '1';
+  const lobby = document.getElementById('lobby');
+  const gameCanvas = document.getElementById('game');
+  const hud = document.getElementById('hud');
+  if (!requestedDayParam) {
+    lobby?.removeAttribute('hidden');
+    if (gameCanvas) gameCanvas.hidden = true;
+    if (hud) hud.hidden = true;
+    return;
+  }
+  lobby?.setAttribute('hidden', '');
+  if (gameCanvas) gameCanvas.hidden = false;
+  if (hud) hud.hidden = false;
   const requestedMode = params.get('mode');
   const normalizedMode = requestedMode === 'live-draw' ? 'livedraw' : requestedMode;
   const mode = ['world', 'character', 'drawtest', 'livedraw'].includes(normalizedMode) ? normalizedMode : 'drawtest';
@@ -32,6 +46,9 @@ async function boot() {
   const drawPhysicsTest = mode === 'drawtest';
   const liveDraw = mode === 'livedraw';
   const characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
+  let introTourActive = introTourRequested;
+  let introTourStep = 0;
+  let introTourElapsed = 0;
 
   // --- renderer ---
   const canvas = document.getElementById('game');
@@ -51,7 +68,7 @@ async function boot() {
 
   // --- load the baked day (fall back to a placeholder stack if not baked) ---
   let day = null;
-  const requestedDay = new URLSearchParams(window.location.search).get('day') || CFG.START_DAY;
+  const requestedDay = requestedDayParam || CFG.START_DAY;
   try {
     day = await loadDay(requestedDay);
     if (characterInspection) buildCharacterTestArena(world, day.grid);
@@ -142,6 +159,7 @@ async function boot() {
 
   setState(STATE.ORBIT);
   updateRedrawView();
+  if (introTourActive) startIntroTour();
 
   // Dev hook.
   window.CC = { THREE, scene, world, rig, renderer, day, player, fall };
@@ -162,6 +180,11 @@ async function boot() {
   const heldKeys = new Set();
   window.addEventListener('keydown', (e) => {
     heldKeys.add(e.code);
+    if (state === STATE.ORBIT && introTourActive) {
+      e.preventDefault();
+      if (e.code === 'Enter') startPlanning();
+      return;
+    }
     // In the character sandbox, SPACE is also a quick test entry: it ends
     // planning and launches the first jump immediately, so physics can be
     // tested without waiting for the 30-second inspection timer.
@@ -246,6 +269,7 @@ async function boot() {
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     if (state === STATE.PLAY) applyFrustum(rig.cam, renderer, rig.viewSize);
+    else if (introTourActive) setFlatOverview();
     else frameStack(rig, renderer, islandBox); // keep the world centered + fit
   });
 
@@ -254,7 +278,9 @@ async function boot() {
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta();
-    if (state === STATE.ORBIT && planningActive) {
+    if (state === STATE.ORBIT && introTourActive) {
+      updateIntroTour(dt);
+    } else if (state === STATE.ORBIT && planningActive) {
       planningLeft = Math.max(0, planningLeft - dt);
       setTimer(planningLeft);
       if (planningLeft <= 0) lockPlay();
@@ -315,6 +341,9 @@ async function boot() {
   });
 
   function startPlanning() {
+    const wasIntroTour = introTourActive;
+    stopIntroTour();
+    if (wasIntroTour) setFlatOverview();
     planningActive = true;
     planningLeft = CFG.PLAN_TIME;
     planPlayerVisible = !worldInspection;
@@ -397,6 +426,79 @@ async function boot() {
     frameStack(rig, renderer, islandBox); // re-center only when explicitly reopening the plan view
     setTimer(planningLeft);
     setState(STATE.ORBIT);
+  }
+
+  function setFlatOverview() {
+    const target = islandBox.getCenter(new THREE.Vector3());
+    target.y = islandBox.max.y;
+    rig.target.copy(target);
+    rig.controls.target.copy(target);
+    rig.cam.zoom = 1;
+    rig.viewSize = CFG.PLANE_W * 0.62;
+    applyFrustum(rig.cam, renderer, rig.viewSize);
+    setFlat(rig.cam, target);
+    rig.controls.update();
+  }
+
+  function startIntroTour() {
+    introTourActive = true;
+    introTourStep = 0;
+    introTourElapsed = 0;
+    planningActive = false;
+    rig.controls.enabled = false;
+    setFlatOverview();
+    setState(STATE.ORBIT);
+  }
+
+  function stopIntroTour() {
+    introTourActive = false;
+    introTourElapsed = 0;
+  }
+
+  function updateIntroTour(dt) {
+    const stepDuration = introTourStep % 2 === 0 ? 2.4 : 6.2;
+    introTourElapsed += dt;
+    const progress = Math.min(1, introTourElapsed / stepDuration);
+    const eased = progress * progress * (3 - 2 * progress);
+
+    if (introTourStep % 2 === 0) {
+      setFlatOverview();
+    } else {
+      const target = islandBox.getCenter(new THREE.Vector3());
+      target.y = islandBox.max.y;
+      const variant = introTourStep === 3;
+      const yawStart = variant ? Math.PI * 1.15 : -Math.PI * 0.15;
+      const yawTravel = variant ? -Math.PI * 1.55 : Math.PI * 1.65;
+      const yaw = yawStart + yawTravel * eased;
+      const pitch = THREE.MathUtils.lerp(
+        variant ? 0.52 : 0.36,
+        variant ? 0.82 : 0.68,
+        eased,
+      );
+      const distance = 200;
+      rig.target.copy(target);
+      rig.controls.target.copy(target);
+      rig.cam.position.set(
+        target.x + distance * Math.cos(pitch) * Math.sin(yaw),
+        target.y + distance * Math.sin(pitch),
+        target.z + distance * Math.cos(pitch) * Math.cos(yaw),
+      );
+      rig.cam.up.set(0, 1, 0);
+      rig.viewSize = THREE.MathUtils.lerp(
+        variant ? CFG.PLANE_W * 0.72 : CFG.PLANE_W * 0.62,
+        variant ? CFG.PLANE_W * 0.38 : CFG.PLANE_W * 0.46,
+        eased,
+      );
+      applyFrustum(rig.cam, renderer, rig.viewSize);
+      rig.cam.lookAt(target);
+      rig.cam.updateProjectionMatrix();
+    }
+
+    if (progress >= 1) {
+      introTourElapsed = 0;
+      introTourStep = (introTourStep + 1) % 4;
+      if (introTourStep % 2 === 0) setFlatOverview();
+    }
   }
 
   function enableInspectionCamera() {
@@ -926,7 +1028,9 @@ async function boot() {
     const hint = document.getElementById('hint');
     if (!hint) return;
     hint.textContent =
-      s === STATE.ORBIT ? (planningActive
+      s === STATE.ORBIT ? (introTourActive
+        ? 'INTRO · watch the level rotate and zoom · ENTER to begin planning'
+        : planningActive
         ? (drawing.active
           ? 'PLAN · XY PAINT · wheel/middle drag to zoom · SAVE platform'
           : 'PLAN · redraw layer + HL · DRAW to paint cells · orbit/inspect · SAVE platform')

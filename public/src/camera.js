@@ -36,6 +36,16 @@ export function setIso(cam, target) {
   cam.updateProjectionMatrix();
 }
 
+// Flat XY overview used by the lobby introduction and planning entry.
+// World X/Z are the canvas axes; world Y is the layer height.
+export function setFlat(cam, target) {
+  const d = 200;
+  cam.position.set(target.x, target.y + d, target.z);
+  cam.up.set(0, 0, -1);
+  cam.lookAt(target);
+  cam.updateProjectionMatrix();
+}
+
 // Close, locked gameplay view. It looks down over the current platform
 // instead of framing the whole tower, so route planning ends when play begins.
 export function setOverPlatform(cam, target) {
