@@ -1,7 +1,7 @@
 // world.js — scene, background, ground, and the stack of painted layers.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-2';
+import { CFG } from './config.js?bottom-world-7';
 import { loadPixelTexture } from './data.js';
 
 export function createWorld(scene, bgColor = CFG.BG_COLOR) {
@@ -220,11 +220,15 @@ export async function buildStack(world, dayData) {
       world.scene.add(side);
     }
     world.scene.add(mesh);
+    // Physics must match the visible WIP, not the cumulative canvas mask.
+    // `mask` is the historical cumulative walkability mask; `visual_mask`
+    // describes the actual solid pixels in this layer's rendered image.
+    const gameplayMask = isl.visual_mask || isl.mask;
     world.layers.push({
       index: isl.index,
       mesh,
       y: mesh.position.y,
-      mask: isl.mask,
+      mask: gameplayMask,
       spawn: isl.spawn,
       grid: dayData.grid,
       bottom,

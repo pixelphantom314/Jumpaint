@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CFG } from './config.js?jump-cells-2';
+import { CFG } from './config.js?bottom-world-7';
 
 export function applyFrustum(cam, renderer, viewSize = CFG.ORTHO_VIEW) {
   const el = renderer.domElement;
@@ -89,11 +89,17 @@ export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
   const controls = new OrbitControls(cam, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  // Keep orbit and zoom, but also allow the inspection camera to travel
-  // through the tall WIP stack after zooming in. Screen-space panning makes
-  // vertical drag map naturally to the visible level's Y direction.
+  // Make every inspection gesture explicit. This prevents a previous play
+  // state or browser-specific OrbitControls default from disabling a gesture.
+  controls.enableRotate = true;
+  controls.enableZoom = true;
   controls.enablePan = true;
   controls.screenSpacePanning = true;
+  controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+  controls.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
+  controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+  controls.touches.ONE = THREE.TOUCH.ROTATE;
+  controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
   controls.target.copy(target);
   controls.update();
 

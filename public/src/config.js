@@ -47,7 +47,7 @@ export const CFG = {
 
   // --- fall / difficulty (the main dial for feel) ---
   FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.
-  FALL_DURATION: 1700,  // ms for a group to descend one layer.
+  FALL_DURATION: 13600,  // ms for a group to descend one layer.
   CRUSH_GRACE: 120,     // ms leeway before a crush registers.
 
   // --- content ---

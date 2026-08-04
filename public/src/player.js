@@ -1,7 +1,7 @@
 // player.js — grid-based platformer controller with jump and gravity motion.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-2';
+import { CFG } from './config.js?bottom-world-7';
 
 function makeCharacter(u) {
   const group = new THREE.Group();
@@ -114,6 +114,17 @@ export function createPlayer(world, hooks = {}) {
   let jumpTarget = null;
   let jumpRedirectWindow = 0;
 
+  const findLandingLayer = (gx, gy) => {
+    if (isSolid(layers[state.layer], gx, gy)) return state.layer;
+    const maxRise = (CFG.JUMP_SPEED * CFG.JUMP_SPEED) / (2 * CFG.GRAVITY);
+    for (let i = state.layer + 1; i < layers.length; i++) {
+      if (!isSolid(layers[i], gx, gy)) continue;
+      if (baseY(i) - group.position.y <= maxRise + 0.001) return i;
+      break;
+    }
+    return null;
+  };
+
   function snap() {
     const p = cellToWorld(state.cx, state.cy);
     group.position.set(p.x, baseY(state.layer), p.z);
@@ -152,12 +163,25 @@ export function createPlayer(world, hooks = {}) {
     // Jump input has priority over the walk cadence cooldown.
     jumpCooldown = 0;
 
+    const landingLayer = (dx || dz) ? findLandingLayer(tx, ty) : state.layer;
     state.cx = tx; state.cy = ty;
     const target = (dx || dz)
       ? cellToWorld(tx, ty)
       : { x: group.position.x, z: group.position.z };
-    jumpTarget = { gx: tx, gy: ty, x: target.x, z: target.z, directional: !!(dx || dz) };
-    const flightTime = (2 * CFG.JUMP_SPEED) / CFG.GRAVITY;
+    jumpTarget = {
+      gx: tx,
+      gy: ty,
+      x: target.x,
+      z: target.z,
+      directional: !!(dx || dz),
+      landingLayer,
+    };
+    const targetY = landingLayer == null ? group.position.y : baseY(landingLayer);
+    const rise = targetY - group.position.y;
+    const discriminant = CFG.JUMP_SPEED ** 2 - 2 * CFG.GRAVITY * rise;
+    const flightTime = discriminant >= 0
+      ? (CFG.JUMP_SPEED + Math.sqrt(discriminant)) / CFG.GRAVITY
+      : (2 * CFG.JUMP_SPEED) / CFG.GRAVITY;
     velocity.set(
       (target.x - group.position.x) / flightTime,
       CFG.JUMP_SPEED,
@@ -363,7 +387,11 @@ export function createPlayer(world, hooks = {}) {
       const under = collisionCell;
       const nearTarget = !jumpTarget?.directional
         || Math.hypot(group.position.x - jumpTarget.x, group.position.z - jumpTarget.z) <= cellW * 0.65;
-      for (let i = layers.length - 1; i >= 0; i--) {
+      const firstLandingLayer = jumpTarget?.directional && jumpTarget.landingLayer != null
+        ? jumpTarget.landingLayer
+        : layers.length - 1;
+      const lastLandingLayer = jumpTarget?.directional && jumpTarget.landingLayer != null ? firstLandingLayer : 0;
+      for (let i = firstLandingLayer; i >= lastLandingLayer; i--) {
         const y = baseY(i);
         if (nearTarget && isSolid(layers[i], under.gx, under.gy)
           && lastFeetY >= y && group.position.y <= y) {

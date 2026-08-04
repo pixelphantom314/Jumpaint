@@ -5,12 +5,12 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-2';
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-2';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack, panVertical } from './camera.js';
+import { CFG } from './config.js?bottom-world-7';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-7';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack, panVertical } from './camera.js?bottom-world-7';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?bottom-world-2';
-import { createFallScheduler } from './fall.js?bottom-world-2';
+import { createPlayer } from './player.js?bottom-world-7';
+import { createFallScheduler } from './fall.js?bottom-world-7';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -200,7 +200,7 @@ async function boot() {
     if (worldInspection) player.hide();
     else player.show();
     world.ground.visible = true;
-    rig.controls.enabled = true;
+    enableInspectionCamera();
     setState(STATE.ORBIT);
     setTimer(planningLeft);
   }
@@ -216,7 +216,7 @@ async function boot() {
       // the collapse transition from making the player appear to disappear.
       if (characterInspection || physicsTest) player.show();
       else player.hide();
-      rig.controls.enabled = true;
+      enableInspectionCamera();
       world.ground.visible = true;
       world.layers.forEach((o) => {
         [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
@@ -224,7 +224,7 @@ async function boot() {
       // Re-enter the sandbox from a deterministic full-level inspection view,
       // even if the previous session left the camera in close gameplay mode.
       frameStack(rig, renderer, islandBox);
-      rig.controls.enabled = true;
+      enableInspectionCamera();
       if (worldInspection || physicsTest) fall?.start();
       setTimer(0);
       setState(STATE.PLAY);
@@ -246,7 +246,7 @@ async function boot() {
   function toOrbit() {
     planningActive = true;
     planningLeft = CFG.PLAN_TIME;
-    rig.controls.enabled = true;
+    enableInspectionCamera();
     player.hide();
     world.ground.visible = true;
     world.layers.forEach((o) => {
@@ -255,6 +255,15 @@ async function boot() {
     frameStack(rig, renderer, islandBox); // re-center + fit the stack
     setTimer(planningLeft);
     setState(STATE.ORBIT);
+  }
+
+  function enableInspectionCamera() {
+    rig.controls.enabled = true;
+    rig.controls.enableRotate = true;
+    rig.controls.enableZoom = true;
+    rig.controls.enablePan = true;
+    rig.controls.screenSpacePanning = true;
+    rig.controls.update();
   }
 
   function updatePlayableVisibility() {
@@ -288,7 +297,7 @@ async function boot() {
         : characterInspection
           ? 'CHARACTER TEST ARENA · colored cells · SPACE + direction jumps 3 cells'
           : physicsTest
-            ? 'PHYSICS TEST · WASD/Arrows move · SPACE jump · Drag to orbit · PageUp/PageDown vertical camera'
+            ? 'PHYSICS TEST · WASD/Arrows move · SPACE jump · Left-drag orbit · wheel zoom · right/middle-drag pan · PageUp/PageDown vertical camera'
             : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
   }
