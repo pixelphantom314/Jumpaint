@@ -77,6 +77,12 @@ async function boot() {
   // --- character (only when we have real masks) ---
   let planningLeft = 0;
   let planningActive = false;
+  let planPlayerVisible = false;
+  const redraw = { cutoff: 0, highlight: false };
+  const redrawControls = document.getElementById('redraw-controls');
+  const redrawRange = document.getElementById('redraw-layer');
+  const redrawValue = document.getElementById('redraw-value');
+  const redrawHL = document.getElementById('redraw-hl');
   const player = day
     ? createPlayer(world, {
       onFell: ({ respawnLayer = 0, livesLost = 0 } = {}) => flash(`LIFE LOST ${livesLost} / respawned on layer ${respawnLayer}`),
@@ -94,7 +100,13 @@ async function boot() {
   const rig = createCameraRig(renderer, islandBox.getCenter(new THREE.Vector3()));
   frameStack(rig, renderer, islandBox);
 
+  if (redrawRange) {
+    redrawRange.max = String(Math.max(0, world.layers.length - 1));
+    redrawRange.value = String(redraw.cutoff);
+  }
+
   setState(STATE.ORBIT);
+  updateRedrawView();
 
   // Dev hook.
   window.CC = { THREE, scene, world, rig, renderer, day, player, fall };
@@ -175,6 +187,17 @@ async function boot() {
   });
   window.addEventListener('keyup', (e) => heldKeys.delete(e.code));
 
+  redrawRange?.addEventListener('input', () => {
+    const previous = redraw.cutoff;
+    redraw.cutoff = Number(redrawRange.value) || 0;
+    updateRedrawView();
+    if (previous !== redraw.cutoff) frameRedrawStack();
+  });
+  redrawHL?.addEventListener('change', () => {
+    redraw.highlight = !!redrawHL.checked;
+    updateRedrawView();
+  });
+
   // TEST S starts in the orbit/planning view. Let the reviewer identify a
   // visible WIP before pressing ENTER, without changing the camera state.
   // Use click instead of pointerup: OrbitControls also listens to pointer
@@ -254,6 +277,7 @@ async function boot() {
   function startPlanning() {
     planningActive = true;
     planningLeft = CFG.PLAN_TIME;
+    planPlayerVisible = !worldInspection;
     if (worldInspection) player.hide();
     else player.show();
     world.ground.visible = true;
@@ -264,6 +288,7 @@ async function boot() {
 
   function lockPlay() {
     planningActive = false;
+    planPlayerVisible = false;
     rig.controls.enabled = false;
     setTimer(0);
     if (worldInspection || characterInspection || physicsTest || solvabilityTest) {
@@ -321,6 +346,7 @@ async function boot() {
   function toOrbit() {
     planningActive = true;
     planningLeft = CFG.PLAN_TIME;
+    planPlayerVisible = false;
     enableInspectionCamera();
     player.hide();
     world.ground.visible = true;
@@ -328,7 +354,7 @@ async function boot() {
       [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
     });
     resetThirdPersonCamera(rig.cam);
-    frameStack(rig, renderer, islandBox); // re-center + fit the stack
+    frameRedrawStack(); // re-center + fit the currently selected redraw stack
     setTimer(planningLeft);
     setState(STATE.ORBIT);
   }
@@ -340,6 +366,54 @@ async function boot() {
     rig.controls.enablePan = true;
     rig.controls.screenSpacePanning = true;
     rig.controls.update();
+  }
+
+  function frameRedrawStack() {
+    const box = new THREE.Box3();
+    world.layers
+      .filter((layer) => layer.index >= redraw.cutoff)
+      .forEach((layer) => box.expandByObject(layer.mesh));
+    frameStack(rig, renderer, box.isEmpty() ? islandBox : box);
+  }
+
+  function setRedrawMaterial(part, dimmed) {
+    if (!part?.material) return;
+    const materials = Array.isArray(part.material) ? part.material : [part.material];
+    for (const material of materials) {
+      material.userData ||= {};
+      material.userData.ccRedrawOriginal ||= {
+        opacity: material.opacity,
+        transparent: material.transparent,
+        depthWrite: material.depthWrite,
+      };
+      const original = material.userData.ccRedrawOriginal;
+      material.opacity = dimmed ? 0.16 : original.opacity;
+      material.transparent = dimmed || original.transparent;
+      material.depthWrite = dimmed ? false : original.depthWrite;
+      material.needsUpdate = true;
+    }
+  }
+
+  function updateRedrawView() {
+    const active = state === STATE.ORBIT && !!day;
+    if (redrawControls) redrawControls.hidden = !active;
+    if (redrawValue) redrawValue.textContent = active ? `Layer ${redraw.cutoff} +` : '';
+    if (redrawHL) redrawHL.checked = redraw.highlight;
+    world.layers.forEach((layer) => {
+      const visible = !active || layer.index >= redraw.cutoff;
+      const dimmed = active && redraw.highlight && visible && layer.index !== redraw.cutoff;
+      [layer.mesh, layer.tileMesh, layer.side, layer.bottom].forEach((part) => {
+        if (!part) return;
+        part.visible = visible;
+        setRedrawMaterial(part, dimmed);
+      });
+    });
+    // A plan cutoff may hide layer 0, so do not leave the character floating
+    // in the inspection view. Gameplay restores it when the plan is locked.
+    if (active && planningActive && player) {
+      if (!planPlayerVisible || redraw.cutoff > player.state.layer) player.hide();
+      else player.show();
+    }
   }
 
   function pickSolvabilityLayer(event) {
@@ -415,6 +489,7 @@ async function boot() {
             ? 'PHYSICS TEST · Arrow keys character · SPACE jump · Drag to orbit/zoom · O opens plan view'
             : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
+    updateRedrawView();
   }
 
   function setTimer(seconds) {

@@ -46,6 +46,16 @@
       font-size: 11px; color: var(--bp-accent); letter-spacing: 1px;
       transition: opacity 160ms ease;
     }
+    #redraw-controls {
+      position: absolute; bottom: 62px; left: 22px; display: flex; align-items: center; gap: 9px;
+      padding: 8px 10px; border: 1px solid rgba(253,224,71,0.35);
+      border-radius: 8px; background: rgba(16,24,36,0.9); color: rgba(255,255,255,0.86);
+      font-size: 11px; pointer-events: auto;
+    }
+    #redraw-controls input[type="range"] { width: min(280px, 28vw); accent-color: var(--bp-accent); }
+    #redraw-controls input[type="checkbox"] { accent-color: var(--bp-accent); }
+    #redraw-controls .redraw-name { color: var(--bp-accent); letter-spacing: 1px; }
+    #redraw-value { min-width: 76px; color: rgba(255,255,255,0.72); }
     #mode-menu {
       position: absolute; top: 78px; right: 22px; display: flex; gap: 6px;
       pointer-events: auto;
@@ -93,6 +103,12 @@
     <div class="title">CANVAS <b>COLLAPSE</b></div>
     <div class="day" id="day-label">skeleton build · placeholder stack</div>
     <div id="timer"></div>
+    <div id="redraw-controls" hidden>
+      <span class="redraw-name">REDRAW</span>
+      <input id="redraw-layer" type="range" min="0" max="0" step="1" value="0" aria-label="Redraw layer" />
+      <span id="redraw-value">Layer 0</span>
+      <label><input id="redraw-hl" type="checkbox" /> HL</label>
+    </div>
     <nav id="mode-menu" aria-label="Test modes">
       <a href="?day=1086_review53&amp;mode=world">WORLD</a>
       <a href="?day=1086_review53&amp;mode=character">CHARACTER</a>
@@ -115,7 +131,7 @@
   </div>
 
   <script type="module">
-    import './src/main.js?v=solvability-33-revert';
+    import './src/main.js?v=redraw-1';
     // Surface a boot failure instead of a blank screen.
     window.addEventListener('error', (e) => {
       if (String(e.message).match(/import|module|three/i)) {
