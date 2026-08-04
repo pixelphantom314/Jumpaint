@@ -42,10 +42,10 @@ export const CFG = {
   MOVE_SPEED: 5.2,
   JUMP_SPEED: 7.2,
   JUMP_BASE_CELLS: 1,         // directional range with no run-up.
-  JUMP_CELLS_PER_MOMENTUM: 2, // each completed run-up cell adds this much range.
-  JUMP_MAX_CELLS: 7,          // super-jump cap; the solvability validator comes later.
-  MOMENTUM_MAX_CELLS: 3,      // consecutive grounded cells that can be banked.
-  JUMP_MOMENTUM_SPEED: 1.1,   // extra vertical launch speed per banked cell.
+  JUMP_CELLS_PER_MOMENTUM: 1, // symmetric rule: each completed run-up cell adds one jump cell.
+  JUMP_MAX_CELLS: 20,         // reserved future safety cap; currently not applied.
+  MOMENTUM_MAX_CELLS: 3,      // reserved future safety cap; currently not applied.
+  JUMP_HEIGHT_CELLS_PER_MOMENTUM: 1, // each run-up cell adds one cell to apex height.
   GRAVITY: 18,
   JUMP_COOLDOWN: 0.12,
   PLAYER_LIFT: 0.04,
@@ -54,7 +54,7 @@ export const CFG = {
 
   // --- fall / difficulty (the main dial for feel) ---
   FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.
-  FALL_DURATION: 13600,  // ms for a group to descend one layer.
+  FALL_DURATION: 27200,  // ms for a group to descend one layer.
   CRUSH_GRACE: 120,     // ms leeway before a crush registers.
 
   // --- content ---

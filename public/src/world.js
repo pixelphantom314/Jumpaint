@@ -1,7 +1,7 @@
 // world.js — scene, background, ground, and the stack of painted layers.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-10';
+import { CFG } from './config.js?respawn-transition-23';
 import { loadPixelTexture } from './data.js';
 
 export function createWorld(scene, bgColor = CFG.BG_COLOR) {
@@ -98,10 +98,12 @@ export function buildCharacterTestArena(world, grid = CFG.GRID_N) {
       const z1 = (gy - grid / 2 + 0.94) * cellW;
       const start = positions.length / 3;
       positions.push(
-        x0 + offsetXWorld, y + 0.015, z0 + offsetZWorld,
-        x1 + offsetXWorld, y + 0.015, z0 + offsetZWorld,
-        x1 + offsetXWorld, y + 0.015, z1 + offsetZWorld,
-        x0 + offsetXWorld, y + 0.015, z1 + offsetZWorld,
+        // The mask already stores the island in global grid coordinates.
+        // Do not apply the visual offset a second time to its cell mesh.
+        x0, y + 0.015, z0,
+        x1, y + 0.015, z0,
+        x1, y + 0.015, z1,
+        x0, y + 0.015, z1,
       );
       const isSpawn = index === 0 && gx === Math.floor(center) && gy === Math.floor(center);
       const color = isSpawn ? new THREE.Color(CFG.ACCENT) : tileColors[(gx + gy * 2 + index) % tileColors.length];

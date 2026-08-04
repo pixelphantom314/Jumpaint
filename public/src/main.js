@@ -5,12 +5,12 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-10';
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-10';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?bottom-world-10';
+import { CFG } from './config.js?respawn-transition-23';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?respawn-transition-23';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?respawn-transition-23';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?bottom-world-10';
-import { createFallScheduler } from './fall.js?bottom-world-10';
+import { createPlayer } from './player.js?respawn-transition-23';
+import { createFallScheduler } from './fall.js?respawn-transition-23';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -29,6 +29,7 @@ async function boot() {
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
   const physicsTest = mode === 'test';
+  const characterPhysics = characterInspection || physicsTest;
 
   // --- renderer ---
   const canvas = document.getElementById('game');
@@ -106,7 +107,7 @@ async function boot() {
     // In the character sandbox, SPACE is also a quick test entry: it ends
     // planning and launches the first jump immediately, so physics can be
     // tested without waiting for the 30-second inspection timer.
-    if (state === STATE.ORBIT && planningActive && (characterInspection || physicsTest) && e.code === 'Space') {
+    if (state === STATE.ORBIT && planningActive && characterPhysics && e.code === 'Space') {
       e.preventDefault();
       lockPlay();
       player?.jump();
@@ -117,7 +118,7 @@ async function boot() {
       ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyW', 'KeyS', 'w', 's', 'KeyR', 'KeyF', 'r', 'f']
       : worldInspection
         ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyW', 'KeyS', 'w', 's']
-        : characterInspection || physicsTest
+        : characterPhysics
           ? ['PageUp', 'PageDown', 'KeyR', 'KeyF', 'r', 'f']
           : ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'];
     if ((state === STATE.ORBIT || (state === STATE.PLAY
@@ -137,12 +138,12 @@ async function boot() {
     if (state !== STATE.PLAY || !player) return;
     // TEST mode reserves WASD for the camera. Arrow keys are the only
     // character movement keys in that mode.
-    if (physicsTest && CAMERA_KEYS[e.code]) {
+    if (characterPhysics && CAMERA_KEYS[e.code]) {
       e.preventDefault();
       cameraFacing = { x: CAMERA_KEYS[e.code][0], z: CAMERA_KEYS[e.code][1] };
       return;
     }
-    const characterKeys = physicsTest ? CHARACTER_KEYS : KEYS;
+    const characterKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
     if (characterKeys[e.code]) {
       e.preventDefault();
       // Support either key order: SPACE+direction and direction+SPACE both
@@ -155,7 +156,7 @@ async function boot() {
       e.preventDefault();
       // Combine SPACE with the currently held walk direction for a
       // directional parabolic jump.
-      const directionKeys = physicsTest ? CHARACTER_KEYS : KEYS;
+      const directionKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
       const direction = Object.entries(directionKeys).find(([code]) => heldKeys.has(code))?.[1] || [0, 0];
       player.jump(...direction);
     }
@@ -184,21 +185,25 @@ async function boot() {
       if (worldInspection) {
         // Physics inspection keeps the exploded-level orbit camera interactive.
         rig.controls.update();
-      } else if (characterInspection || physicsTest) {
-        // In TEST mode the camera and character have separate controls:
+      } else if (characterPhysics) {
+        // Character physics modes keep camera and character controls separate:
         // WASD selects the camera heading, while arrows drive the character.
-        const characterKeys = physicsTest ? CHARACTER_KEYS : KEYS;
+        const characterKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
         const direction = Object.entries(characterKeys).find(([code]) => heldKeys.has(code))?.[1];
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
-        if (physicsTest) {
+        if (characterInspection) {
           const cameraDirection = Object.entries(CAMERA_KEYS).find(([code]) => heldKeys.has(code))?.[1];
           if (cameraDirection) cameraFacing = { x: cameraDirection[0], z: cameraDirection[1] };
           const p = player.worldPos();
           tmp.set(p.x, p.y, p.z);
           rig.target.lerp(tmp, CFG.FOLLOW_LERP);
           setThirdPersonIso(rig.cam, tmp, cameraFacing);
+        } else if (physicsTest) {
+          // TEST mode keeps the full physics scene inspectable. OrbitControls
+          // owns the camera here, while Arrow keys still control the player.
+          rig.controls.update();
         } else {
           rig.controls.update();
         }
@@ -245,15 +250,15 @@ async function boot() {
       // the collapse transition from making the player appear to disappear.
       if (characterInspection || physicsTest) player.show();
       else player.hide();
-      if (physicsTest) rig.controls.enabled = false;
+      if (characterInspection) rig.controls.enabled = false;
       else enableInspectionCamera();
       world.ground.visible = true;
       world.layers.forEach((o) => {
         [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
       });
-      if (physicsTest) {
-        // TEST mode exercises the real close camera. Press O to return to the
-        // orbit/planning view when the whole stack needs inspection.
+      if (characterInspection) {
+        // Character physics modes exercise the real close camera. Press O to
+        // return to the orbit/planning view when the whole stack needs inspection.
         resetThirdPersonCamera(rig.cam);
         const p = player.worldPos();
         rig.target.set(p.x, p.y, p.z);
@@ -261,6 +266,11 @@ async function boot() {
         rig.viewSize = CFG.PLAY_VIEW;
         applyFrustum(rig.cam, renderer, rig.viewSize);
         setThirdPersonIso(rig.cam, rig.target, cameraFacing);
+      } else if (physicsTest) {
+        // TEST mode is the real physics scene with a manually orbitable full
+        // level camera, so the player and falling layers remain visible.
+        frameStack(rig, renderer, islandBox);
+        enableInspectionCamera();
       } else {
         // Re-enter inspection from a deterministic full-level view, even if
         // the previous session left the camera in close gameplay mode.
@@ -338,9 +348,9 @@ async function boot() {
       : s === STATE.PLAY ? (worldInspection
         ? 'WORLD PHYSICS · Drag to orbit · watching WIPs fall into the canvas'
         : characterInspection
-          ? 'CHARACTER TEST ARENA · colored cells · SPACE + direction jumps 3 cells'
+          ? 'CHARACTER PHYSICS · Arrow keys character · SPACE jump · WASD camera heading · O opens orbit view'
           : physicsTest
-            ? 'PHYSICS TEST · Arrow keys character · SPACE jump · WASD camera heading · O opens orbit view'
+            ? 'PHYSICS TEST · Arrow keys character · SPACE jump · Drag to orbit/zoom · O opens plan view'
             : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
   }
