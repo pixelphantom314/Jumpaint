@@ -79,7 +79,7 @@ async function boot() {
   let inkCharges = liveDraw ? CFG.LIVE_DRAW_CHARGES : 0;
   let inkTargetLayer = null;
   let planPlayerVisible = false;
-  const redraw = { cutoff: 0, highlight: false };
+  const redraw = { cutoff: Math.max(0, world.layers.length - 1), highlight: false };
   const redrawControls = document.getElementById('redraw-controls');
   const redrawRange = document.getElementById('redraw-layer');
   const redrawValue = document.getElementById('redraw-value');
