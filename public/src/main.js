@@ -460,7 +460,7 @@ async function boot() {
     introTourElapsed = 0;
   }
 
-  function introCameraFrame(target, yaw, pitch, viewSize) {
+  function introCameraFrame(target, yaw, pitch, viewSize, up = [0, 1, 0]) {
     const distance = 200;
     rig.target.copy(target);
     rig.controls.target.copy(target);
@@ -469,7 +469,7 @@ async function boot() {
       target.y + distance * Math.sin(pitch),
       target.z + distance * Math.cos(pitch) * Math.cos(yaw),
     );
-    rig.cam.up.set(0, 1, 0);
+    rig.cam.up.set(up[0], up[1], up[2]).normalize();
     rig.viewSize = viewSize;
     applyFrustum(rig.cam, renderer, rig.viewSize);
     rig.cam.lookAt(target);
@@ -559,10 +559,12 @@ async function boot() {
       setFlatOverview();
     } else if (localStep === 1) {
       // Pull back from the full redraw, revealing the vertical level.
-      const pitch = THREE.MathUtils.lerp(Math.PI / 2 - 0.06, path.farPitch, eased);
+      const pitch = THREE.MathUtils.lerp(Math.PI / 2, path.farPitch, eased);
       const yaw = THREE.MathUtils.lerp(0, path.farYaw, eased);
       const viewSize = THREE.MathUtils.lerp(CFG.PLANE_W * 0.62, farViewSize, eased);
-      introCameraFrame(topTarget, yaw, pitch, viewSize);
+      // At progress 0 this is exactly the flat XY camera, preventing a jump
+      // when the first outbound travel begins.
+      introCameraFrame(topTarget, yaw, pitch, viewSize, [0, eased, -(1 - eased)]);
     } else if (localStep === 2) {
       // Keep the X/Z route centered while the camera travels downward through
       // the WIP stack toward the layer containing the spawn island.
@@ -602,10 +604,12 @@ async function boot() {
       introCameraFrame(target, path.farYaw, path.farPitch, farViewSize);
     } else {
       // Tilt back to the original centered XY redraw view.
-      const pitch = THREE.MathUtils.lerp(path.farPitch, Math.PI / 2 - 0.06, eased);
+      const pitch = THREE.MathUtils.lerp(path.farPitch, Math.PI / 2, eased);
       const yaw = THREE.MathUtils.lerp(path.farYaw, 0, eased);
       const viewSize = THREE.MathUtils.lerp(farViewSize, CFG.PLANE_W * 0.62, eased);
-      introCameraFrame(topTarget, yaw, pitch, viewSize);
+      // At progress 1 this is exactly the flat XY camera, preventing a jump
+      // when the loop restarts its centered view.
+      introCameraFrame(topTarget, yaw, pitch, viewSize, [0, 1 - eased, -eased]);
       if (progress > 0.72) player?.hide();
     }
 
