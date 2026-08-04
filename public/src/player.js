@@ -1,7 +1,7 @@
 // player.js — grid-based platformer controller with jump and gravity motion.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-8';
+import { CFG } from './config.js?bottom-world-10';
 
 function makeCharacter(u) {
   const group = new THREE.Group();

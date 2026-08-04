@@ -5,12 +5,12 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-8';
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-8';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?bottom-world-8';
+import { CFG } from './config.js?bottom-world-10';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-10';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?bottom-world-10';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?bottom-world-8';
-import { createFallScheduler } from './fall.js?bottom-world-8';
+import { createPlayer } from './player.js?bottom-world-10';
+import { createFallScheduler } from './fall.js?bottom-world-10';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -88,12 +88,18 @@ async function boot() {
   window.CC = { THREE, scene, world, rig, renderer, day, player, fall };
 
   // --- input ---
-  const KEYS = {
-    ArrowUp: [0, -1], KeyW: [0, -1],
-    ArrowDown: [0, 1], KeyS: [0, 1],
-    ArrowLeft: [-1, 0], KeyA: [-1, 0],
-    ArrowRight: [1, 0], KeyD: [1, 0],
+  const CHARACTER_KEYS = {
+    ArrowUp: [0, -1], ArrowDown: [0, 1],
+    ArrowLeft: [-1, 0], ArrowRight: [1, 0],
   };
+  const CAMERA_KEYS = {
+    KeyW: [0, -1], KeyS: [0, 1],
+    KeyA: [-1, 0], KeyD: [1, 0],
+  };
+  const KEYS = { ...CHARACTER_KEYS, ...CAMERA_KEYS };
+  // TEST camera heading is independent from the character's Arrow-key facing.
+  // The initial heading is north, matching W / world -Z.
+  let cameraFacing = { x: 0, z: -1 };
   const heldKeys = new Set();
   window.addEventListener('keydown', (e) => {
     heldKeys.add(e.code);
@@ -129,19 +135,28 @@ async function boot() {
       e.preventDefault(); startPlanning(); return;
     }
     if (state !== STATE.PLAY || !player) return;
-    if (KEYS[e.code]) {
+    // TEST mode reserves WASD for the camera. Arrow keys are the only
+    // character movement keys in that mode.
+    if (physicsTest && CAMERA_KEYS[e.code]) {
+      e.preventDefault();
+      cameraFacing = { x: CAMERA_KEYS[e.code][0], z: CAMERA_KEYS[e.code][1] };
+      return;
+    }
+    const characterKeys = physicsTest ? CHARACTER_KEYS : KEYS;
+    if (characterKeys[e.code]) {
       e.preventDefault();
       // Support either key order: SPACE+direction and direction+SPACE both
       // become the same directional parabolic jump. A later direction key
       // replaces an already-started vertical jump immediately.
-      if (heldKeys.has('Space') && !e.repeat) player.jump(...KEYS[e.code]);
-      else player.move(...KEYS[e.code]);
+      if (heldKeys.has('Space') && !e.repeat) player.jump(...characterKeys[e.code]);
+      else player.move(...characterKeys[e.code]);
     }
     else if (e.code === 'Space') {
       e.preventDefault();
       // Combine SPACE with the currently held walk direction for a
       // directional parabolic jump.
-      const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1] || [0, 0];
+      const directionKeys = physicsTest ? CHARACTER_KEYS : KEYS;
+      const direction = Object.entries(directionKeys).find(([code]) => heldKeys.has(code))?.[1] || [0, 0];
       player.jump(...direction);
     }
     else if (e.code === 'KeyO' || e.code === 'Escape') { e.preventDefault(); toOrbit(); }
@@ -170,16 +185,20 @@ async function boot() {
         // Physics inspection keeps the exploded-level orbit camera interactive.
         rig.controls.update();
       } else if (characterInspection || physicsTest) {
-        // Character sandbox: keep movement cell-based, but let TEST use the
-        // same facing-aware third-person camera as the real game.
-        const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1];
+        // In TEST mode the camera and character have separate controls:
+        // WASD selects the camera heading, while arrows drive the character.
+        const characterKeys = physicsTest ? CHARACTER_KEYS : KEYS;
+        const direction = Object.entries(characterKeys).find(([code]) => heldKeys.has(code))?.[1];
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
         if (physicsTest) {
+          const cameraDirection = Object.entries(CAMERA_KEYS).find(([code]) => heldKeys.has(code))?.[1];
+          if (cameraDirection) cameraFacing = { x: cameraDirection[0], z: cameraDirection[1] };
           const p = player.worldPos();
           tmp.set(p.x, p.y, p.z);
-          setThirdPersonIso(rig.cam, tmp, player.facing());
+          rig.target.lerp(tmp, CFG.FOLLOW_LERP);
+          setThirdPersonIso(rig.cam, tmp, cameraFacing);
         } else {
           rig.controls.update();
         }
@@ -241,7 +260,7 @@ async function boot() {
         rig.cam.zoom = 1;
         rig.viewSize = CFG.PLAY_VIEW;
         applyFrustum(rig.cam, renderer, rig.viewSize);
-        setThirdPersonIso(rig.cam, rig.target, player.facing());
+        setThirdPersonIso(rig.cam, rig.target, cameraFacing);
       } else {
         // Re-enter inspection from a deterministic full-level view, even if
         // the previous session left the camera in close gameplay mode.
@@ -321,7 +340,7 @@ async function boot() {
         : characterInspection
           ? 'CHARACTER TEST ARENA · colored cells · SPACE + direction jumps 3 cells'
           : physicsTest
-            ? 'PHYSICS TEST · WASD/Arrows move · SPACE jump · camera follows facing · O opens orbit view'
+            ? 'PHYSICS TEST · Arrow keys character · SPACE jump · WASD camera heading · O opens orbit view'
             : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
   }
