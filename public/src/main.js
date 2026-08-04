@@ -5,13 +5,12 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?solvability-25';
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?solvability-25';
+import { CFG } from './config.js?paint-1';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack, buildDrawnLayer } from './world.js?paint-1';
 import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?solvability-25';
-import { createFallScheduler } from './fall.js?solvability-25';
-import { analyzeWorld } from './solvability.js?solvability-33-revert';
+import { createPlayer } from './player.js?paint-1';
+import { createFallScheduler } from './fall.js?paint-1';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -26,12 +25,13 @@ async function boot() {
   let state = STATE.LOADING;
   const params = new URLSearchParams(window.location.search);
   const requestedMode = params.get('mode');
-  const mode = ['world', 'character', 'test', 'solvability', 'game'].includes(requestedMode) ? requestedMode : 'game';
+  const normalizedMode = requestedMode === 'live-draw' ? 'livedraw' : requestedMode;
+  const mode = ['world', 'character', 'drawtest', 'livedraw'].includes(normalizedMode) ? normalizedMode : 'drawtest';
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
-  const physicsTest = mode === 'test';
-  const solvabilityTest = mode === 'solvability';
-  const characterPhysics = characterInspection || physicsTest || solvabilityTest;
+  const drawPhysicsTest = mode === 'drawtest';
+  const liveDraw = mode === 'livedraw';
+  const characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
 
   // --- renderer ---
   const canvas = document.getElementById('game');
@@ -56,11 +56,12 @@ async function boot() {
     day = await loadDay(requestedDay);
     if (characterInspection) buildCharacterTestArena(world, day.grid);
     else await buildStack(world, day);
-    if (solvabilityTest) setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · WORLD SOLVABILITY TEST · ${world.layers.length} LAYERS`);
-    else setDayLabel(characterInspection
+    setDayLabel(characterInspection
       ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
-      : physicsTest
-        ? `Day ${day.canvas.day} · ${day.canvas.theme} · REAL PHYSICS TEST · ${world.layers.length} LAYERS`
+      : drawPhysicsTest
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · DRAW TEST · ${world.layers.length} LAYERS`
+      : liveDraw
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · LIVE DRAW · ${world.layers.length} LAYERS`
       : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
   } catch (err) {
     console.warn('[boot] no baked day, using placeholder stack:', err.message);
@@ -68,21 +69,50 @@ async function boot() {
     setDayLabel(`placeholder stack · ${err.message}`);
   }
 
-  const solvability = solvabilityTest && day ? analyzeWorld(world, CFG) : null;
-  if (solvabilityTest && solvability) {
-    setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · WORLD SOLVABILITY TEST · ${solvability.layers} LAYERS`);
-  }
-  renderSolvabilityReport(solvability);
+  renderSolvabilityReport(null);
 
   // --- character (only when we have real masks) ---
   let planningLeft = 0;
   let planningActive = false;
+  let inkActive = false;
+  let inkLeft = 0;
+  let inkCharges = liveDraw ? CFG.LIVE_DRAW_CHARGES : 0;
+  let inkTargetLayer = null;
   let planPlayerVisible = false;
   const redraw = { cutoff: 0, highlight: false };
   const redrawControls = document.getElementById('redraw-controls');
   const redrawRange = document.getElementById('redraw-layer');
   const redrawValue = document.getElementById('redraw-value');
   const redrawHL = document.getElementById('redraw-hl');
+  const drawToolbox = document.getElementById('draw-toolbox');
+  const drawModeButton = document.getElementById('draw-mode');
+  const eraseModeButton = document.getElementById('erase-mode');
+  const drawColorButtons = [...document.querySelectorAll('[data-draw-color]')];
+  const drawBrushMinus = document.getElementById('draw-brush-minus');
+  const drawBrushValue = document.getElementById('draw-brush-value');
+  const drawBrushPlus = document.getElementById('draw-brush-plus');
+  const drawUndoButton = document.getElementById('draw-undo');
+  const drawRedoButton = document.getElementById('draw-redo');
+  const drawDumpButton = document.getElementById('draw-dump');
+  const drawSaveButton = document.getElementById('draw-save');
+  const drawRemaining = document.getElementById('draw-remaining');
+  const DRAW_DEFAULT_COLORS = ['#fde047', '#073eb1', '#69b6a4', '#e42133'];
+  const drawing = {
+    active: false,
+    mode: 'draw',
+    colorIndex: 0,
+    brushSize: 1,
+    colors: Array.from({ length: 4 }, (_, index) => day?.palette?.[index] || DRAW_DEFAULT_COLORS[index]),
+    cells: new Map(),
+    history: [],
+    historyIndex: -1,
+    strokeBefore: null,
+    preview: null,
+    pointerId: null,
+    lastCell: null,
+    cameraSnapshot: null,
+    savedCount: 0,
+  };
   const player = day
     ? createPlayer(world, {
       onFell: ({ respawnLayer = 0, livesLost = 0 } = {}) => flash(`LIFE LOST ${livesLost} / respawned on layer ${respawnLayer}`),
@@ -90,7 +120,12 @@ async function boot() {
     })
     : null;
   const fall = day ? createFallScheduler(world, {
-    onFallComplete: ({ layer }) => player?.onLayerReachedBottom(layer),
+    onFallComplete: ({ layer }) => {
+      const settledLayer = world.layers[layer];
+      if (settledLayer?.playerDrawn) settledLayer.hideAtBottom = true;
+      updatePlayableVisibility();
+      player?.onLayerReachedBottom(layer);
+    },
     onComplete: () => flash('Canvas painted — all WIPs reached the bottom'),
   }) : null;
 
@@ -145,8 +180,9 @@ async function boot() {
           ? ['PageUp', 'PageDown', 'KeyR', 'KeyF', 'r', 'f']
           : ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'];
     if ((state === STATE.ORBIT || (state === STATE.PLAY
-      && (worldInspection || characterInspection || physicsTest || solvabilityTest)))
-      && cameraVerticalKeys.includes(verticalKey)) {
+      && (worldInspection || characterInspection || drawPhysicsTest || liveDraw)))
+      && cameraVerticalKeys.includes(verticalKey)
+      && !drawing.cameraSnapshot) {
       e.preventDefault();
       const amount = ['ArrowUp', 'KeyW', 'w', 'PageUp', 'KeyR', 'r'].includes(verticalKey)
         ? (['PageUp', 'KeyR', 'r'].includes(verticalKey) ? 6 : 2)
@@ -159,6 +195,16 @@ async function boot() {
       e.preventDefault(); startPlanning(); return;
     }
     if (state !== STATE.PLAY || !player) return;
+    if (liveDraw && e.code === 'KeyI' && !inkActive) {
+      e.preventDefault();
+      enterLiveInk();
+      return;
+    }
+    if (liveDraw && inkActive) {
+      e.preventDefault();
+      if (e.code === 'Escape' || e.code === 'KeyI') cancelLiveInk();
+      return;
+    }
     // TEST mode reserves WASD for the camera. Arrow keys are the only
     // character movement keys in that mode.
     if (characterPhysics && CAMERA_KEYS[e.code]) {
@@ -188,27 +234,14 @@ async function boot() {
   window.addEventListener('keyup', (e) => heldKeys.delete(e.code));
 
   redrawRange?.addEventListener('input', () => {
-    const previous = redraw.cutoff;
     redraw.cutoff = Number(redrawRange.value) || 0;
     updateRedrawView();
-    if (previous !== redraw.cutoff) frameRedrawStack();
   });
   redrawHL?.addEventListener('change', () => {
     redraw.highlight = !!redrawHL.checked;
     updateRedrawView();
   });
-
-  // TEST S starts in the orbit/planning view. Let the reviewer identify a
-  // visible WIP before pressing ENTER, without changing the camera state.
-  // Use click instead of pointerup: OrbitControls also listens to pointer
-  // events and may move the release event away from the canvas during a drag.
-  // A normal click is still suppressed by the browser when the pointer moved,
-  // so orbit dragging remains orbit dragging rather than selecting a WIP.
-  canvas.addEventListener('click', (event) => {
-    if (solvabilityTest && state === STATE.ORBIT && !planningActive) {
-      pickSolvabilityLayer(event);
-    }
-  });
+  setupDrawingTools();
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -227,11 +260,17 @@ async function boot() {
       if (planningLeft <= 0) lockPlay();
       rig.controls.update();
     } else if (state === STATE.PLAY && player) {
-      fall?.update(dt);
-      if (worldInspection) {
+      if (inkActive) {
+        inkLeft = Math.max(0, inkLeft - dt);
+        setTimer(inkLeft);
+        rig.controls.update();
+        if (inkLeft <= 0) cancelLiveInk('INK TIME EXPIRED');
+      } else {
+        fall?.update(dt);
+        if (worldInspection) {
         // Physics inspection keeps the exploded-level orbit camera interactive.
         rig.controls.update();
-      } else if (characterPhysics) {
+        } else if (characterPhysics) {
         // Character physics modes keep camera and character controls separate:
         // WASD selects the camera heading, while arrows drive the character.
         const characterKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
@@ -246,14 +285,14 @@ async function boot() {
           tmp.set(p.x, p.y, p.z);
           rig.target.lerp(tmp, CFG.FOLLOW_LERP);
           setThirdPersonIso(rig.cam, tmp, cameraFacing);
-        } else if (physicsTest || solvabilityTest) {
-          // TEST and TEST S keep the full physics scene inspectable.
+        } else if (drawPhysicsTest || liveDraw) {
+          // DRAW TEST and LIVE DRAW keep the full physics scene inspectable.
           // OrbitControls owns the camera while Arrow keys control the player.
           rig.controls.update();
         } else {
           rig.controls.update();
         }
-      } else {
+        } else {
         // Keep walking while a direction is held instead of depending on
         // operating-system key-repeat timing.
         const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1];
@@ -267,6 +306,7 @@ async function boot() {
         setThirdPersonIso(rig.cam, rig.target, player.facing());
         updatePlayableVisibility();
         if (player.atGoal() && fall?.isComplete()) finishPlay();
+        }
       }
     } else if (rig.controls.enabled) {
       rig.controls.update();
@@ -291,18 +331,18 @@ async function boot() {
     planPlayerVisible = false;
     rig.controls.enabled = false;
     setTimer(0);
-    if (worldInspection || characterInspection || physicsTest || solvabilityTest) {
+    if (worldInspection || characterInspection || drawPhysicsTest || liveDraw) {
       // Inspection modes keep the full exploded world visible. The character
       // sandbox updates the player but deliberately does not start collapse.
       // Keep the character rendered during inspection as well; this prevents
       // the collapse transition from making the player appear to disappear.
-      if (characterInspection || physicsTest || solvabilityTest) player.show();
+      if (characterInspection || drawPhysicsTest || liveDraw) player.show();
       else player.hide();
       if (characterInspection) rig.controls.enabled = false;
       else enableInspectionCamera();
       world.ground.visible = true;
       world.layers.forEach((o) => {
-        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = !o.hideAtBottom; });
       });
       if (characterInspection) {
         // Character physics modes exercise the real close camera. Press O to
@@ -314,8 +354,8 @@ async function boot() {
         rig.viewSize = CFG.PLAY_VIEW;
         applyFrustum(rig.cam, renderer, rig.viewSize);
         setThirdPersonIso(rig.cam, rig.target, cameraFacing);
-      } else if (physicsTest || solvabilityTest) {
-        // TEST and TEST S use the real physics scene with a manually orbitable
+      } else if (drawPhysicsTest || liveDraw) {
+        // DRAW TEST and LIVE DRAW use the real physics scene with a manually orbitable
         // full-level camera, so the report, player, and WIPs remain visible.
         frameStack(rig, renderer, islandBox);
         enableInspectionCamera();
@@ -325,7 +365,7 @@ async function boot() {
         frameStack(rig, renderer, islandBox);
         enableInspectionCamera();
       }
-      if (worldInspection || physicsTest || solvabilityTest) fall?.start();
+      if (worldInspection || drawPhysicsTest || liveDraw) fall?.start();
       setTimer(0);
       setState(STATE.PLAY);
       return;
@@ -351,10 +391,10 @@ async function boot() {
     player.hide();
     world.ground.visible = true;
     world.layers.forEach((o) => {
-      [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+      [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = !o.hideAtBottom; });
     });
     resetThirdPersonCamera(rig.cam);
-    frameRedrawStack(); // re-center + fit the currently selected redraw stack
+    frameStack(rig, renderer, islandBox); // re-center only when explicitly reopening the plan view
     setTimer(planningLeft);
     setState(STATE.ORBIT);
   }
@@ -366,14 +406,6 @@ async function boot() {
     rig.controls.enablePan = true;
     rig.controls.screenSpacePanning = true;
     rig.controls.update();
-  }
-
-  function frameRedrawStack() {
-    const box = new THREE.Box3();
-    world.layers
-      .filter((layer) => layer.index >= redraw.cutoff)
-      .forEach((layer) => box.expandByObject(layer.mesh));
-    frameStack(rig, renderer, box.isEmpty() ? islandBox : box);
   }
 
   function setRedrawMaterial(part, dimmed) {
@@ -395,12 +427,14 @@ async function boot() {
   }
 
   function updateRedrawView() {
-    const active = state === STATE.ORBIT && !!day;
+    const active = !!day && (state === STATE.ORBIT || inkActive);
     if (redrawControls) redrawControls.hidden = !active;
-    if (redrawValue) redrawValue.textContent = active ? `Layer ${redraw.cutoff} +` : '';
+    if (redrawValue) redrawValue.textContent = active ? `Layer ${redraw.cutoff}` : '';
     if (redrawHL) redrawHL.checked = redraw.highlight;
     world.layers.forEach((layer) => {
-      const visible = !active || layer.index >= redraw.cutoff;
+      // Redraw is cumulative: layer N shows the canvas state after WIP N,
+      // so every earlier layer remains visible beneath it.
+      const visible = !layer.hideAtBottom && (!active || layer.index <= redraw.cutoff);
       const dimmed = active && redraw.highlight && visible && layer.index !== redraw.cutoff;
       [layer.mesh, layer.tileMesh, layer.side, layer.bottom].forEach((part) => {
         if (!part) return;
@@ -410,60 +444,474 @@ async function boot() {
     });
     // A plan cutoff may hide layer 0, so do not leave the character floating
     // in the inspection view. Gameplay restores it when the plan is locked.
-    if (active && planningActive && player) {
-      if (!planPlayerVisible || redraw.cutoff > player.state.layer) player.hide();
-      else player.show();
+    if (active && (planningActive || inkActive) && player) {
+      if (planningActive) {
+        if (!planPlayerVisible || redraw.cutoff < player.state.layer) player.hide();
+        else player.show();
+      } else if (redraw.cutoff < player.state.layer) {
+        player.hide();
+      } else {
+        player.show();
+      }
     }
+    if (drawing.preview) {
+      const previewVisible = active && (planningActive || inkActive) && drawing.cells.size > 0;
+      [drawing.preview.mesh, drawing.preview.tileMesh, drawing.preview.side, drawing.preview.bottom]
+        .forEach((part) => { if (part) part.visible = previewVisible; });
+    }
+    syncDrawingControls();
   }
 
-  function pickSolvabilityLayer(event) {
+  function drawingLimit() {
+    return inkActive ? CFG.LIVE_DRAW_CELL_LIMIT : CFG.PLAN_DRAW_CELL_LIMIT;
+  }
+
+  function drawingIsAvailable() {
+    const planning = state === STATE.ORBIT && planningActive;
+    const emergency = liveDraw && state === STATE.PLAY && inkActive;
+    return !!day && (planning || emergency) && !worldInspection && !characterInspection;
+  }
+
+  function syncDrawingControls() {
+    const available = drawingIsAvailable();
+    if (drawToolbox) drawToolbox.hidden = !available;
+    if (drawModeButton) {
+      drawModeButton.classList.toggle('active', drawing.active && drawing.mode === 'draw');
+      drawModeButton.setAttribute('aria-pressed', String(drawing.active && drawing.mode === 'draw'));
+    }
+    if (eraseModeButton) {
+      eraseModeButton.classList.toggle('active', drawing.active && drawing.mode === 'erase');
+      eraseModeButton.setAttribute('aria-pressed', String(drawing.active && drawing.mode === 'erase'));
+    }
+    drawColorButtons.forEach((button, index) => {
+      const color = drawing.colors[index] || '#555';
+      button.style.background = color;
+      button.classList.toggle('active', drawing.colorIndex === index);
+    });
+    if (drawBrushValue) drawBrushValue.textContent = `${drawing.brushSize}px`;
+    if (drawBrushMinus) drawBrushMinus.disabled = drawing.brushSize <= 1;
+    if (drawBrushPlus) drawBrushPlus.disabled = drawing.brushSize >= CFG.PLAN_DRAW_BRUSH_MAX;
+    if (drawUndoButton) drawUndoButton.disabled = drawing.historyIndex < 0;
+    if (drawRedoButton) drawRedoButton.disabled = drawing.historyIndex >= drawing.history.length - 1;
+    if (drawRemaining) drawRemaining.textContent = String(Math.max(0, drawingLimit() - drawing.cells.size));
+    if (state === STATE.ORBIT && planningActive) {
+      const hint = document.getElementById('hint');
+      if (hint) hint.textContent = drawing.active
+        ? 'PLAN · XY PAINT · wheel/middle drag to zoom · SAVE platform'
+        : 'PLAN · redraw layer + HL · DRAW to paint cells · orbit/inspect · SAVE platform';
+    }
+    if (inkActive) {
+      const hint = document.getElementById('hint');
+      if (hint) hint.textContent = 'INK · XY PAINT · SAVE platform · ESC cancel';
+    }
+    if (available && drawing.active) {
+      if (!drawing.cameraSnapshot) enterDrawingView();
+    } else if (drawing.cameraSnapshot) {
+      restoreDrawingView();
+    }
+    if (rig?.controls && !drawing.cameraSnapshot) rig.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+  }
+
+  function enterDrawingView() {
+    const controls = rig.controls;
+    drawing.cameraSnapshot = {
+      position: rig.cam.position.clone(),
+      up: rig.cam.up.clone(),
+      zoom: rig.cam.zoom,
+      viewSize: rig.viewSize,
+      target: controls.target.clone(),
+      rigTarget: rig.target.clone(),
+      enabled: controls.enabled,
+      enableRotate: controls.enableRotate,
+      enableZoom: controls.enableZoom,
+      enablePan: controls.enablePan,
+      leftButton: controls.mouseButtons.LEFT,
+      middleButton: controls.mouseButtons.MIDDLE,
+      rightButton: controls.mouseButtons.RIGHT,
+    };
+    const target = new THREE.Vector3(0, paintPlaneY(), 0);
+    rig.target.copy(target);
+    controls.target.copy(target);
+    rig.cam.position.set(target.x, target.y + 200, target.z);
+    rig.cam.up.set(0, 0, -1);
+    rig.cam.zoom = 1;
+    rig.viewSize = CFG.PLANE_W * 0.62;
+    applyFrustum(rig.cam, renderer, rig.viewSize);
+    rig.cam.lookAt(target);
+    rig.cam.updateProjectionMatrix();
+    controls.enabled = true;
+    controls.enableRotate = false;
+    controls.enableZoom = true;
+    controls.enablePan = false;
+    controls.mouseButtons.LEFT = null;
+    controls.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
+    controls.mouseButtons.RIGHT = null;
+    controls.update();
+  }
+
+  function restoreDrawingView() {
+    const snapshot = drawing.cameraSnapshot;
+    if (!snapshot) return;
+    rig.cam.position.copy(snapshot.position);
+    rig.cam.up.copy(snapshot.up);
+    rig.cam.zoom = snapshot.zoom;
+    rig.viewSize = snapshot.viewSize;
+    rig.target.copy(snapshot.rigTarget);
+    rig.controls.target.copy(snapshot.target);
+    applyFrustum(rig.cam, renderer, rig.viewSize);
+    rig.controls.enabled = snapshot.enabled;
+    rig.controls.enableRotate = snapshot.enableRotate;
+    rig.controls.enableZoom = snapshot.enableZoom;
+    rig.controls.enablePan = snapshot.enablePan;
+    rig.controls.mouseButtons.LEFT = snapshot.leftButton;
+    rig.controls.mouseButtons.MIDDLE = snapshot.middleButton;
+    rig.controls.mouseButtons.RIGHT = snapshot.rightButton;
+    rig.controls.update();
+    rig.cam.lookAt(rig.controls.target);
+    rig.cam.updateProjectionMatrix();
+    drawing.cameraSnapshot = null;
+  }
+
+  function setupDrawingTools() {
+    drawing.colors = Array.from({ length: 4 }, (_, index) => drawing.colors[index] || DRAW_DEFAULT_COLORS[index]);
+    drawModeButton?.addEventListener('click', () => {
+      drawing.active = !(drawing.active && drawing.mode === 'draw');
+      drawing.mode = 'draw';
+      syncDrawingControls();
+    });
+    eraseModeButton?.addEventListener('click', () => {
+      drawing.active = !(drawing.active && drawing.mode === 'erase');
+      drawing.mode = 'erase';
+      syncDrawingControls();
+    });
+    drawColorButtons.forEach((button, index) => button.addEventListener('click', () => {
+      drawing.colorIndex = index;
+      drawing.mode = 'draw';
+      drawing.active = true;
+      syncDrawingControls();
+    }));
+    drawBrushMinus?.addEventListener('click', () => {
+      drawing.brushSize = Math.max(1, drawing.brushSize - 1);
+      syncDrawingControls();
+    });
+    drawBrushPlus?.addEventListener('click', () => {
+      drawing.brushSize = Math.min(CFG.PLAN_DRAW_BRUSH_MAX, drawing.brushSize + 1);
+      syncDrawingControls();
+    });
+    drawUndoButton?.addEventListener('click', undoDrawing);
+    drawRedoButton?.addEventListener('click', redoDrawing);
+    drawDumpButton?.addEventListener('click', () => {
+      const before = new Map(drawing.cells);
+      drawing.cells.clear();
+      recordDrawingHistory(before);
+      updateDrawingPreview();
+      syncDrawingControls();
+    });
+    drawSaveButton?.addEventListener('click', saveDrawingAsLayer);
+
+    canvas.addEventListener('pointerdown', (event) => {
+      if (!drawingIsAvailable() || !drawing.active || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      drawing.pointerId = event.pointerId;
+      drawing.lastCell = cellFromPointer(event);
+      drawing.strokeBefore = new Map(drawing.cells);
+      if (drawing.lastCell) paintLine(drawing.lastCell, drawing.lastCell);
+      canvas.setPointerCapture?.(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (drawing.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = cellFromPointer(event);
+      if (!next || !drawing.lastCell) return;
+      paintLine(drawing.lastCell, next);
+      drawing.lastCell = next;
+    });
+    const finishPaint = (event) => {
+      if (drawing.pointerId !== event.pointerId) return;
+      drawing.pointerId = null;
+      drawing.lastCell = null;
+      if (drawing.strokeBefore) {
+        recordDrawingHistory(drawing.strokeBefore);
+        drawing.strokeBefore = null;
+      }
+      canvas.releasePointerCapture?.(event.pointerId);
+    };
+    canvas.addEventListener('pointerup', finishPaint);
+    canvas.addEventListener('pointercancel', finishPaint);
+    syncDrawingControls();
+  }
+
+  function paintPlaneY() {
+    if (inkActive) {
+      const below = world.layers[inkTargetLayer - 1];
+      return below?.mesh?.position.y + CFG.LAYER_GAP
+        || CFG.GROUND_Y + (inkTargetLayer + 1) * CFG.LAYER_GAP;
+    }
+    const layer = world.layers[Math.min(redraw.cutoff, world.layers.length - 1)];
+    return layer?.mesh?.position.y ?? CFG.GROUND_Y + (redraw.cutoff + 1) * CFG.LAYER_GAP;
+  }
+
+  function cellFromPointer(event) {
     const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    if (!rect.width || !rect.height) return null;
     layerPointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     layerPointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     layerRaycaster.setFromCamera(layerPointer, rig.cam);
-
-    const pickables = [];
-    const pickableLayers = new Map();
-    const topMeshes = new Set();
-    for (const layer of world.layers) {
-      for (const part of [layer.mesh, layer.tileMesh, layer.side, layer.bottom]) {
-        if (!part) continue;
-        pickables.push(part);
-        pickableLayers.set(part, layer);
-        if (part === layer.mesh) topMeshes.add(part);
-      }
-    }
-    const hits = layerRaycaster.intersectObjects(pickables, false);
+    const hit = new THREE.Vector3();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -paintPlaneY());
+    if (!layerRaycaster.ray.intersectPlane(plane, hit)) return null;
     const grid = day?.grid || CFG.GRID_N;
     const cellW = CFG.PLANE_W / grid;
-    for (const hit of hits) {
-      const layer = pickableLayers.get(hit.object);
-      if (!layer) continue;
-      // Top planes are geometrically full rectangles, so reject transparent
-      // cells. Side/bottom geometry is already generated only from solid data.
-      if (topMeshes.has(hit.object)) {
-        const gx = Math.max(0, Math.min(grid - 1, Math.floor(hit.point.x / cellW + grid / 2)));
-        const gy = Math.max(0, Math.min(grid - 1, Math.floor(hit.point.z / cellW + grid / 2)));
-        if (layer.mask?.[gy * grid + gx] !== '1') continue;
+    const gx = Math.max(0, Math.min(grid - 1, Math.floor(hit.x / cellW + grid / 2)));
+    const gy = Math.max(0, Math.min(grid - 1, Math.floor(hit.z / cellW + grid / 2)));
+    return { gx, gy };
+  }
+
+  function paintLine(from, to) {
+    const dx = Math.abs(to.gx - from.gx);
+    const dy = Math.abs(to.gy - from.gy);
+    const sx = from.gx < to.gx ? 1 : -1;
+    const sy = from.gy < to.gy ? 1 : -1;
+    let err = dx - dy;
+    let x = from.gx;
+    let y = from.gy;
+    let changed = false;
+    while (true) {
+      changed = paintBrush(x, y) || changed;
+      if (x === to.gx && y === to.gy) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x += sx; }
+      if (e2 < dx) { err += dx; y += sy; }
+    }
+    if (changed) updateDrawingPreview();
+  }
+
+  function paintCell(gx, gy) {
+    const grid = day?.grid || CFG.GRID_N;
+    const cellIndex = gy * grid + gx;
+    if (drawing.mode === 'erase') return drawing.cells.delete(cellIndex);
+    const color = drawing.colors[drawing.colorIndex] || '#fde047';
+    if (drawing.cells.get(cellIndex) === color) return false;
+    if (!drawing.cells.has(cellIndex) && drawing.cells.size >= drawingLimit()) {
+      flash(`DRAW LIMIT ${drawingLimit()} CELLS`);
+      return false;
+    }
+    drawing.cells.set(cellIndex, color);
+    return true;
+  }
+
+  function paintBrush(gx, gy) {
+    const size = drawing.brushSize;
+    const offset = Math.floor(size / 2);
+    let changed = false;
+    for (let y = gy - offset; y < gy - offset + size; y += 1) {
+      for (let x = gx - offset; x < gx - offset + size; x += 1) {
+        if (x < 0 || y < 0 || x >= (day?.grid || CFG.GRID_N) || y >= (day?.grid || CFG.GRID_N)) continue;
+        changed = paintCell(x, y) || changed;
       }
-      flash(`Layer ${layer.index}`);
+    }
+    return changed;
+  }
+
+  function sameDrawingCells(a, b) {
+    if (a.size !== b.size) return false;
+    for (const [cellIndex, color] of a) {
+      if (b.get(cellIndex) !== color) return false;
+    }
+    return true;
+  }
+
+  function recordDrawingHistory(before) {
+    const after = new Map(drawing.cells);
+    if (sameDrawingCells(before, after)) return;
+    drawing.history.splice(drawing.historyIndex + 1);
+    drawing.history.push({ before: new Map(before), after });
+    drawing.historyIndex = drawing.history.length - 1;
+    syncDrawingControls();
+  }
+
+  function undoDrawing() {
+    if (drawing.historyIndex < 0) return;
+    drawing.cells = new Map(drawing.history[drawing.historyIndex].before);
+    drawing.historyIndex -= 1;
+    updateDrawingPreview();
+  }
+
+  function redoDrawing() {
+    if (drawing.historyIndex >= drawing.history.length - 1) return;
+    drawing.historyIndex += 1;
+    drawing.cells = new Map(drawing.history[drawing.historyIndex].after);
+    updateDrawingPreview();
+  }
+
+  function clearDrawingDraft() {
+    if (drawing.preview) {
+      disposeLayerVisuals(drawing.preview);
+      drawing.preview = null;
+    }
+    drawing.cells.clear();
+    drawing.history = [];
+    drawing.historyIndex = -1;
+    drawing.strokeBefore = null;
+    drawing.pointerId = null;
+    drawing.lastCell = null;
+  }
+
+  function disposeLayerVisuals(layer) {
+    const parts = new Set([layer?.mesh, layer?.tileMesh, layer?.side, layer?.bottom]);
+    for (const part of parts) {
+      if (!part) continue;
+      world.scene.remove(part);
+      part.geometry?.dispose?.();
+      const materials = Array.isArray(part.material) ? part.material : [part.material];
+      materials.forEach((material) => material?.dispose?.());
+    }
+  }
+
+  function updateDrawingPreview() {
+    if (drawing.preview) {
+      disposeLayerVisuals(drawing.preview);
+      drawing.preview = null;
+    }
+    if (!drawing.cells.size) {
+      syncDrawingControls();
       return;
     }
-    flash('No island at pointer');
+    drawing.preview = buildDrawnLayer(world, {
+      index: inkActive ? inkTargetLayer : redraw.cutoff,
+      y: paintPlaneY(),
+      grid: day?.grid || CFG.GRID_N,
+      cells: new Map(drawing.cells),
+    });
+    drawing.preview.previewOnly = true;
+    drawing.preview.mesh.visible = drawingIsAvailable();
+    syncDrawingControls();
+  }
+
+  function setLayerVisualY(layer, y) {
+    layer.y = y;
+    if (layer.mesh) layer.mesh.position.y = y;
+    if (layer.side) layer.side.position.y = y;
+    if (layer.bottom) layer.bottom.position.y = y - (layer.depth || 0);
+  }
+
+  function reindexLayerStack() {
+    // The array is the authoritative z-order. Recompute every layer's index
+    // and Y from that order after insertion so earlier drawings never inherit
+    // the most recently selected redraw position.
+    world.layers.forEach((layer, index) => {
+      layer.index = index;
+      setLayerVisualY(layer, CFG.GROUND_Y + (index + 1) * CFG.LAYER_GAP);
+    });
+  }
+
+  function reindexLayerMetadata() {
+    world.layers.forEach((layer, index) => { layer.index = index; });
+  }
+
+  function enterLiveInk() {
+    if (!liveDraw || state !== STATE.PLAY || inkActive) return;
+    if (inkCharges <= 0) { flash('NO INK CHARGES LEFT'); return; }
+    if (fall?.isComplete()) { flash('THE CANVAS IS ALREADY COMPLETE'); return; }
+
+    const standingLayer = Math.max(0, Math.min(
+      player?.state.layer ?? 0,
+      Math.max(0, world.layers.length - 1),
+    ));
+    redraw.cutoff = standingLayer;
+    if (redrawRange) redrawRange.value = String(standingLayer);
+    inkTargetLayer = Math.max(0, Math.min(standingLayer + 1, world.layers.length));
+    clearDrawingDraft();
+    inkActive = true;
+    inkLeft = CFG.LIVE_DRAW_TIME;
+    drawing.active = true;
+    drawing.mode = 'draw';
+    fall?.pause();
+    updateRedrawView();
+    syncDrawingControls();
+    setTimer(inkLeft);
+  }
+
+  function cancelLiveInk(message = 'INK CANCELLED') {
+    if (!inkActive) return;
+    inkActive = false;
+    inkLeft = 0;
+    inkTargetLayer = null;
+    drawing.active = false;
+    clearDrawingDraft();
+    fall?.resume();
+    syncDrawingControls();
+    setTimer(0);
+    flash(message);
+  }
+
+  function saveDrawingAsLayer() {
+    if (!drawingIsAvailable()) return;
+    if (!drawing.cells.size) { flash('DRAW SOMETHING BEFORE SAVE'); return; }
+    const liveSave = liveDraw && inkActive;
+    if (!liveSave && (world.layers.some((layer) => layer.landed) || fall?.isFalling())) {
+      flash('SAVE PAINT BEFORE COLLAPSE STARTS');
+      return;
+    }
+    const insertIndex = liveSave
+      ? Math.max(0, Math.min(inkTargetLayer, world.layers.length))
+      : Math.max(0, Math.min(redraw.cutoff, world.layers.length));
+    if (drawing.preview) {
+      disposeLayerVisuals(drawing.preview);
+      drawing.preview = null;
+    }
+    const layer = buildDrawnLayer(world, {
+      index: insertIndex,
+      y: liveSave ? paintPlaneY() : CFG.GROUND_Y + (insertIndex + 1) * CFG.LAYER_GAP,
+      grid: day?.grid || CFG.GRID_N,
+      cells: new Map(drawing.cells),
+    });
+    layer.playerLayerId = `drawn-${++drawing.savedCount}`;
+    layer.insertedAtRedraw = insertIndex;
+    if (liveSave) fall?.insertLayer(insertIndex, layer);
+    else world.layers.splice(insertIndex, 0, layer);
+    world.islands = world.layers;
+    if (liveSave) reindexLayerMetadata();
+    else reindexLayerStack();
+    player?.onLayerInserted(insertIndex);
+    if (liveSave) inkCharges = Math.max(0, inkCharges - 1);
+    clearDrawingDraft();
+    drawing.active = false;
+    redraw.cutoff = insertIndex;
+    if (redrawRange) {
+      redrawRange.max = String(Math.max(0, world.layers.length - 1));
+      redrawRange.value = String(insertIndex);
+    }
+    setDayLabel(drawPhysicsTest
+      ? `Day ${day.canvas.day} · ${day.canvas.theme} · DRAW TEST · ${world.layers.length} LAYERS`
+      : liveDraw
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · LIVE DRAW · ${world.layers.length} LAYERS`
+          : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
+    flash(`SAVED AS LAYER ${insertIndex}`);
+    if (liveSave) {
+      inkActive = false;
+      inkLeft = 0;
+      inkTargetLayer = null;
+      fall?.resume();
+      updatePlayableVisibility();
+      setTimer(0);
+    }
+    updateRedrawView();
   }
 
   function updatePlayableVisibility() {
     if (!player || state !== STATE.PLAY) return;
-    if (worldInspection || characterInspection || physicsTest || solvabilityTest) {
+    if (worldInspection || characterInspection || drawPhysicsTest || liveDraw) {
       world.layers.forEach((o) => {
-        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = !o.hideAtBottom; });
       });
       return;
     }
     const current = player.state.layer;
     world.layers.forEach((o) => {
-      const visible = o.index <= current + 1;
+      const visible = !o.hideAtBottom && o.index <= current + 1;
       [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = visible; });
     });
   }
@@ -478,16 +926,20 @@ async function boot() {
     const hint = document.getElementById('hint');
     if (!hint) return;
     hint.textContent =
-      s === STATE.ORBIT ? (planningActive ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · camera locks when timer ends' : (player ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · ENTER to begin planning' : 'Orbit / zoom'))
+      s === STATE.ORBIT ? (planningActive
+        ? (drawing.active
+          ? 'PLAN · XY PAINT · wheel/middle drag to zoom · SAVE platform'
+          : 'PLAN · redraw layer + HL · DRAW to paint cells · orbit/inspect · SAVE platform')
+        : (player ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · ENTER to begin planning' : 'Orbit / zoom'))
       : s === STATE.PLAY ? (worldInspection
         ? 'WORLD PHYSICS · Drag to orbit · watching WIPs fall into the canvas'
         : characterInspection
           ? 'CHARACTER PHYSICS · Arrow keys character · SPACE jump · WASD camera heading · O opens orbit view'
-          : solvabilityTest
-            ? 'TEST S · solvability report · Arrow keys character · SPACE jump · Drag to orbit/zoom'
-          : physicsTest
-            ? 'PHYSICS TEST · Arrow keys character · SPACE jump · Drag to orbit/zoom · O opens plan view'
-            : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
+          : liveDraw
+            ? 'LIVE DRAW · Arrow keys character · SPACE jump · I emergency ink · Drag to orbit/zoom'
+          : drawPhysicsTest
+            ? 'DRAW TEST · Arrow keys character · SPACE jump · Drag to orbit/zoom · O opens plan view'
+            : 'GAMEPLAY · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
     updateRedrawView();
   }
@@ -495,8 +947,13 @@ async function boot() {
   function setTimer(seconds) {
     const el = document.getElementById('timer');
     if (!el) return;
-    el.textContent = planningActive ? `PLAN ${Math.ceil(seconds)}s` : '';
-    el.style.opacity = planningActive ? '1' : '0';
+    const active = planningActive || inkActive;
+    el.textContent = planningActive
+      ? `PLAN ${Math.ceil(seconds)}s`
+      : inkActive
+        ? `INK ${Math.ceil(seconds)}s · ${inkCharges} CHARGE${inkCharges === 1 ? '' : 'S'}`
+        : '';
+    el.style.opacity = active ? '1' : '0';
   }
 
   let flashTimer = 0;

@@ -1,7 +1,7 @@
 // world.js — scene, background, ground, and the stack of painted layers.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?solvability-25';
+import { CFG } from './config.js?paint-1';
 import { loadPixelTexture } from './data.js';
 
 export function createWorld(scene, bgColor = CFG.BG_COLOR) {
@@ -177,6 +177,129 @@ function buildSilhouetteGeometry(image, depth) {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   return geometry;
+}
+
+// A planning-stage drawing uses the same representation as a baked WIP, but
+// its top pixels are already available as cell colors instead of a PNG. The
+// three meshes deliberately keep the baked layer contract: top face, merged
+// boundary wall, and a matching bottom face.
+export function buildDrawnLayer(world, { index = 0, y, grid, cells }) {
+  const cellW = CFG.PLANE_W / grid;
+  const depth = CFG.PLANE_W * CFG.PLATFORM_DEPTH_CELLS / grid;
+  const entries = cells instanceof Map ? cells : new Map(Object.entries(cells || {}));
+  const mask = Array(grid * grid).fill('0');
+  const colorAt = (cellIndex) => {
+    const value = entries.get(cellIndex) ?? entries.get(String(cellIndex));
+    if (!value) return new THREE.Color(CFG.ACCENT);
+    try { return new THREE.Color(value); } catch { return new THREE.Color(CFG.ACCENT); }
+  };
+  for (const rawIndex of entries.keys()) {
+    const cellIndex = Number(rawIndex);
+    if (Number.isInteger(cellIndex) && cellIndex >= 0 && cellIndex < mask.length) mask[cellIndex] = '1';
+  }
+
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  const addQuad = (a, b, c, d, color) => {
+    const start = positions.length / 3;
+    positions.push(...a, ...b, ...c, ...d);
+    colors.push(
+      color.r, color.g, color.b,
+      color.r, color.g, color.b,
+      color.r, color.g, color.b,
+      color.r, color.g, color.b,
+    );
+    indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+  };
+  const isSolid = (gx, gy) => gx >= 0 && gy >= 0 && gx < grid && gy < grid
+    && mask[gy * grid + gx] === '1';
+  const cellBounds = (gx, gy, localY = 0.015) => {
+    const x0 = (gx - grid / 2) * cellW;
+    const x1 = x0 + cellW;
+    const z0 = (gy - grid / 2) * cellW;
+    const z1 = z0 + cellW;
+    return { x0, x1, z0, z1, y: localY };
+  };
+
+  for (let gy = 0; gy < grid; gy++) for (let gx = 0; gx < grid; gx++) {
+    const cellIndex = gy * grid + gx;
+    if (!isSolid(gx, gy)) continue;
+    const { x0, x1, z0, z1, y: topY } = cellBounds(gx, gy);
+    const color = colorAt(cellIndex);
+    addQuad([x0, topY, z0], [x1, topY, z0], [x1, topY, z1], [x0, topY, z1], color);
+  }
+  const makeGeometry = (positionArray, colorArray, indexArray) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positionArray, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colorArray, 3));
+    geometry.setIndex(indexArray);
+    geometry.computeBoundingSphere();
+    return geometry;
+  };
+  const topGeometry = makeGeometry(positions, colors, indices);
+  const top = new THREE.Mesh(topGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  top.position.y = y;
+
+  const bottomColors = colors.map((component) => component * 0.72);
+  const bottom = new THREE.Mesh(
+    makeGeometry(positions.map((value, i) => i % 3 === 1 ? value - 0.015 : value), bottomColors, indices),
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+  );
+  bottom.position.y = y - depth;
+
+  const sidePositions = [];
+  const sideColors = [];
+  const sideIndices = [];
+  const addSide = (a, b, c, d, color) => {
+    const start = sidePositions.length / 3;
+    sidePositions.push(...a, ...b, ...c, ...d);
+    sideColors.push(
+      color.r, color.g, color.b,
+      color.r, color.g, color.b,
+      color.r, color.g, color.b,
+      color.r, color.g, color.b,
+    );
+    sideIndices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+  };
+  for (let gy = 0; gy < grid; gy++) for (let gx = 0; gx < grid; gx++) {
+    const cellIndex = gy * grid + gx;
+    if (!isSolid(gx, gy)) continue;
+    const { x0, x1, z0, z1 } = cellBounds(gx, gy, 0);
+    const color = colorAt(cellIndex).multiplyScalar(0.58);
+    if (!isSolid(gx - 1, gy)) addSide([x0, 0, z1], [x0, 0, z0], [x0, -depth, z0], [x0, -depth, z1], color);
+    if (!isSolid(gx + 1, gy)) addSide([x1, 0, z0], [x1, 0, z1], [x1, -depth, z1], [x1, -depth, z0], color);
+    if (!isSolid(gx, gy - 1)) addSide([x0, 0, z0], [x0, -depth, z0], [x1, -depth, z0], [x1, 0, z0], color);
+    if (!isSolid(gx, gy + 1)) addSide([x1, 0, z1], [x1, -depth, z1], [x0, -depth, z1], [x0, 0, z1], color);
+  }
+  const side = sidePositions.length
+    ? new THREE.Mesh(
+      makeGeometry(sidePositions, sideColors, sideIndices),
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+    )
+    : null;
+  if (side) side.position.y = y;
+  world.scene.add(bottom, top);
+  if (side) world.scene.add(side);
+
+  const firstCell = Number(entries.keys().next().value);
+  const spawnIndex = Number.isInteger(firstCell) ? firstCell : 0;
+  const layer = {
+    index,
+    mesh: top,
+    tileMesh: null,
+    side,
+    bottom,
+    depth,
+    mask: mask.join(''),
+    grid,
+    spawn: { gx: spawnIndex % grid, gy: Math.floor(spawnIndex / grid) },
+    y,
+    landed: false,
+    playerDrawn: true,
+    drawnCells: new Map(entries),
+  };
+  return layer;
 }
 
 // The real thing — one textured plane per binned island, stacked by index

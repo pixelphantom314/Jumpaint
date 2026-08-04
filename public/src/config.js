@@ -38,7 +38,14 @@ export const CFG = {
   CHARACTER_PHYSICS_INSPECTION: false,
 
   // --- movement / physics ---
-  PLAN_TIME: 30,
+  PLAN_TIME: 60,
+  // Temporary planning-stage paint budget. Keep this as one dial until the
+  // BasePaint-style quota rules are finalized.
+  PLAN_DRAW_CELL_LIMIT: 200,
+  PLAN_DRAW_BRUSH_MAX: 8,
+  LIVE_DRAW_TIME: 45,         // seconds available for one emergency ink pause.
+  LIVE_DRAW_CELL_LIMIT: 40,   // smaller mid-game charge than the planning budget.
+  LIVE_DRAW_CHARGES: 1,       // one emergency platform per run for the experiment.
   MOVE_SPEED: 5.2,
   JUMP_SPEED: 7.2,
   JUMP_BASE_CELLS: 1,         // directional range with no run-up.
@@ -54,7 +61,7 @@ export const CFG = {
 
   // --- fall / difficulty (the main dial for feel) ---
   FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.
-  FALL_DURATION: 27200,  // ms for a group to descend one layer.
+  FALL_DURATION: 40000,  // ms for a group to descend one layer.
   CRUSH_GRACE: 120,     // ms leeway before a crush registers.
 
   // --- content ---

@@ -4,13 +4,13 @@
 // Each motion step moves every layer that is still above the bottom by one
 // layer gap, keeping the collapse fluid while preserving paint order.
 
-import { CFG } from './config.js?solvability-25';
+import { CFG } from './config.js?paint-1';
 
 export function createFallScheduler(world, hooks = {}) {
   const layers = world.layers || world.islands || [];
   const bottomY = CFG.GROUND_Y;
   const gap = CFG.LAYER_GAP;
-  const initialY = layers.map((layer, i) => bottomY + (i + 1) * gap);
+  let initialY = layers.map((layer, i) => layer.mesh?.position.y ?? bottomY + (i + 1) * gap);
   let active = false;
   let fallStep = 0;
   let timer = 0;
@@ -23,6 +23,10 @@ export function createFallScheduler(world, hooks = {}) {
     if (layer.mesh) layer.mesh.position.y = y;
     if (layer.side) layer.side.position.y = y;
     if (layer.bottom) layer.bottom.position.y = y - (layer.depth || 0);
+  };
+
+  const syncInitialY = () => {
+    initialY = layers.map((layer, i) => layer.mesh?.position.y ?? bottomY + (i + 1) * gap);
   };
 
   const beginStep = () => {
@@ -39,16 +43,43 @@ export function createFallScheduler(world, hooks = {}) {
 
   return {
     start() {
+      syncInitialY();
       active = true;
       timer = 0;
       hooks.onStart?.();
     },
     stop() { active = false; },
+    pause() { active = false; },
+    resume() {
+      if (tween || fallStep < layers.length) active = true;
+    },
+    insertLayer(index, layer) {
+      const insertIndex = Math.max(0, Math.min(index, layers.length));
+      const currentY = layer.mesh?.position.y ?? bottomY + (insertIndex + 1) * gap;
+      const tweenProgress = tween
+        ? Math.min(1, tween.elapsed / (CFG.FALL_DURATION / 1000))
+        : 0;
+
+      // Preserve the live vertical spacing. Layers at/above the insertion
+      // point move up one gap, while the new layer occupies the old slot.
+      for (let i = layers.length - 1; i >= insertIndex; i -= 1) {
+        const existing = layers[i];
+        setLayerY(existing, (existing.mesh?.position.y ?? bottomY) + gap);
+        if (initialY[i] != null) initialY[i] += gap;
+        if (tween?.startY[i] != null) tween.startY[i] += gap;
+      }
+
+      layers.splice(insertIndex, 0, layer);
+      initialY.splice(insertIndex, 0, currentY);
+      if (tween) tween.startY.splice(insertIndex, 0, currentY + gap * tweenProgress);
+      setLayerY(layer, currentY);
+    },
     reset() {
       active = false;
       fallStep = 0;
       tween = null;
       timer = 0;
+      syncInitialY();
       layers.forEach((layer, i) => {
         layer.landed = false;
         setLayerY(layer, initialY[i]);

@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Canvas Collapse — a BasePaint game</title>
 
-  <!-- BasePaint-native typography -->
+  <!-- BasePaint typography references: Roboto Mono HUD, Viga navigation, MekMono toolbox fallback. -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&family=Viga&display=swap" rel="stylesheet" />
 
   <style>
     :root {
@@ -17,10 +17,13 @@
       --bp-fg:     #ffffff;
       --bp-accent: #fde047; /* yellow */
       --bp-header: #073eb1; /* blue  */
+      --bp-mono:   "Roboto Mono", ui-monospace, monospace;
+      --bp-nav:    "Viga", sans-serif;
+      --bp-tool:   "mekMono", "Roboto Mono", ui-monospace, monospace;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; overflow: hidden; background: var(--bp-bg); }
-    body { font-family: "Roboto Mono", ui-monospace, monospace; color: var(--bp-fg); }
+    body { font-family: var(--bp-mono); color: var(--bp-fg); }
     #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
     /* --- HUD overlay --- */
@@ -47,25 +50,56 @@
       transition: opacity 160ms ease;
     }
     #redraw-controls {
-      position: absolute; bottom: 62px; left: 22px; display: flex; align-items: center; gap: 9px;
-      padding: 8px 10px; border: 1px solid rgba(253,224,71,0.35);
-      border-radius: 8px; background: rgba(16,24,36,0.9); color: rgba(255,255,255,0.86);
-      font-size: 11px; pointer-events: auto;
+      position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+      border: 1px solid rgba(253,224,71,0.24); border-radius: 8px;
+      background: rgba(16,24,36,0.68); color: rgba(255,255,255,0.76);
+      font-size: 10px; pointer-events: auto; opacity: 0.92;
     }
+    #redraw-controls[hidden], #draw-toolbox[hidden] { display: none; }
     #redraw-controls input[type="range"] { width: min(280px, 28vw); accent-color: var(--bp-accent); }
     #redraw-controls input[type="checkbox"] { accent-color: var(--bp-accent); }
     #redraw-controls .redraw-name { color: var(--bp-accent); letter-spacing: 1px; }
     #redraw-value { min-width: 76px; color: rgba(255,255,255,0.72); }
+    #draw-toolbox {
+      position: absolute; top: 112px; right: 22px; width: 90px;
+      display: block; padding: 8px; border: 1px solid rgba(253,224,71,0.35); border-radius: 8px;
+      background: rgba(16,24,36,0.94); pointer-events: auto; color: rgba(255,255,255,0.86);
+      font-family: var(--bp-tool); font-size: 10px; z-index: 3;
+    }
+    #draw-toolbox button {
+      width: 32px; height: 32px; min-height: 32px; padding: 8px; border: 0; border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      background: #1f2937; color: rgba(255,255,255,0.72); font: inherit; font-family: var(--bp-tool); cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+    #draw-toolbox button:hover:not(:disabled) { background: #374151; color: var(--bp-fg); }
+    #draw-toolbox button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #draw-toolbox .draw-modes button.active { background: #374151; color: var(--bp-fg); box-shadow: 0 0 0 2px #3b82f6, 0 0 0 3px #111827; }
+    #draw-toolbox .draw-modes, #draw-toolbox .draw-palette, #draw-toolbox .draw-actions { display: grid; grid-template-columns: repeat(2, 32px); gap: 8px; width: 72px; }
+    #draw-toolbox .draw-modes { margin-bottom: 16px; }
+    #draw-toolbox .draw-palette { margin-bottom: 16px; }
+    #draw-toolbox .draw-actions { margin-bottom: 16px; }
+    #draw-toolbox .draw-color { border: 1px solid #374151; border-radius: 8px; transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease; }
+    #draw-toolbox .draw-palette .draw-color:hover { transform: scale(1.1); border-color: #4b5563; color: var(--bp-fg); }
+    #draw-toolbox .draw-palette .draw-color.active { border-color: #374151; box-shadow: 0 0 0 2px #3b82f6, 0 0 0 3px #111827; color: var(--bp-fg); }
+    #draw-toolbox .draw-brush { display: flex; align-items: center; justify-content: space-between; width: 72px; min-height: 44px; margin-bottom: 16px; padding: 8px 4px; border: 0; border-radius: 4px; background: #1f2937; font-family: var(--bp-tool); }
+    #draw-toolbox .draw-brush button { width: 24px; height: 24px; min-height: 24px; padding: 0; border-radius: 8px; background: transparent; }
+    #draw-toolbox .draw-brush button:disabled { opacity: 0.5; border: 0; }
+    #draw-toolbox .draw-brush-value { min-width: 28px; text-align: center; color: rgba(255,255,255,0.78); }
+    .tool-image { display: block; width: 16px; height: 16px; object-fit: contain; margin: auto; }
+    .pixel-drop { display: block; width: 8px; height: 14px; color: rgba(255,255,255,0.66); }
+    #draw-count { display: flex; align-items: center; justify-content: center; gap: 7px; color: rgba(255,255,255,0.68); line-height: 1.35; font-family: var(--bp-tool); font-size: 16px; }
     #mode-menu {
-      position: absolute; top: 78px; right: 22px; display: flex; gap: 6px;
+      position: absolute; top: 82px; right: 22px; display: flex; gap: 14px;
       pointer-events: auto;
     }
     #mode-menu a {
-      color: var(--bp-fg); text-decoration: none; font-size: 10px;
-      padding: 5px 8px; border: 1px solid rgba(253,224,71,0.35);
-      border-radius: 999px; background: rgba(7,62,177,0.25);
+      color: rgba(255,255,255,0.72); text-decoration: none; font-family: var(--bp-nav); font-size: 11px;
+      padding: 3px 0; border: 0; border-radius: 0; background: transparent;
+      transition: color 140ms ease, opacity 140ms ease;
     }
-    #mode-menu a:hover { color: var(--bp-accent); background: rgba(7,62,177,0.55); }
+    #mode-menu a:hover { color: var(--bp-accent); background: transparent; opacity: 1; }
     #solvability-report {
       position: absolute; top: 112px; left: 22px; width: min(410px, calc(100vw - 44px));
       padding: 10px 12px; border: 1px solid rgba(253,224,71,0.45);
@@ -109,12 +143,35 @@
       <span id="redraw-value">Layer 0</span>
       <label><input id="redraw-hl" type="checkbox" /> HL</label>
     </div>
-    <nav id="mode-menu" aria-label="Test modes">
+    <aside id="draw-toolbox" hidden aria-label="Planning paint tools">
+      <div class="draw-modes" aria-label="Paint modes">
+        <button id="draw-mode" type="button" aria-label="Draw" title="Draw" aria-pressed="false"><img class="tool-image" src="./assets/icon-pencil.svg.svg" alt="" /></button>
+        <button id="erase-mode" type="button" aria-label="Erase" title="Erase" aria-pressed="false"><img class="tool-image" src="./assets/icon-eraser.svg.svg" alt="" /></button>
+      </div>
+      <div class="draw-brush" aria-label="Brush width">
+        <button id="draw-brush-minus" type="button" aria-label="Decrease brush width" title="Decrease brush width">−</button>
+        <span id="draw-brush-value" class="draw-brush-value">1px</span>
+        <button id="draw-brush-plus" type="button" aria-label="Increase brush width" title="Increase brush width">+</button>
+      </div>
+      <div class="draw-palette" aria-label="Day palette">
+        <button class="draw-color" type="button" data-draw-color="0" aria-label="Palette color 1" title="Palette color 1"></button>
+        <button class="draw-color" type="button" data-draw-color="1" aria-label="Palette color 2" title="Palette color 2"></button>
+        <button class="draw-color" type="button" data-draw-color="2" aria-label="Palette color 3" title="Palette color 3"></button>
+        <button class="draw-color" type="button" data-draw-color="3" aria-label="Palette color 4" title="Palette color 4"></button>
+      </div>
+      <div class="draw-actions" aria-label="BasePaint actions">
+        <button id="draw-undo" type="button" aria-label="Undo" title="Undo" disabled><img class="tool-image" src="./assets/icon-undo.svg.svg" alt="" /></button>
+        <button id="draw-redo" type="button" aria-label="Redo" title="Redo" disabled><img class="tool-image" src="./assets/icon-redo.svg.svg" alt="" /></button>
+        <button id="draw-dump" type="button" aria-label="Discard drawing" title="Discard drawing"><img class="tool-image" src="./assets/icon-trash.svg.svg" alt="" /></button>
+        <button id="draw-save" type="button" aria-label="Save platform" title="Save platform"><img class="tool-image" src="./assets/icon-save.svg.svg" alt="" /></button>
+      </div>
+      <span id="draw-count" aria-label="Pixels remaining"><svg class="pixel-drop" viewBox="0 0 8 14" aria-hidden="true" focusable="false"><path d="M4.06504 0.560059C0.509158 5.08728 -0.137833 7.97748 0.0220278 9.68165C0.166189 11.8482 1.89009 13.5601 4.00164 13.5601C6.15274 13.5601 7.90184 11.7827 7.98698 9.5576C8.26278 5.80656 4.06504 0.560059 4.06504 0.560059ZM2.77498 11.5067C2.77498 11.5067 1.85809 11.9377 1.27751 10.661C1.27751 10.661 0.192455 9.27275 2.07214 5.73027C2.07214 5.73027 1.18573 8.37945 2.98904 10.6131C2.98904 10.6131 3.30981 11.2195 2.77498 11.5067Z" fill="currentColor"></path></svg><span id="draw-remaining">200</span></span>
+    </aside>
+    <nav id="mode-menu" aria-label="Game modes">
       <a href="?day=1086_review53&amp;mode=world">WORLD</a>
       <a href="?day=1086_review53&amp;mode=character">CHARACTER</a>
-      <a href="?day=1086_review53&amp;mode=test">TEST</a>
-      <a href="?day=1086_review53&amp;mode=solvability">TEST S</a>
-      <a href="?day=1086_review53&amp;mode=game">GAME</a>
+      <a href="?day=1086_review53&amp;mode=drawtest">DRAW TEST</a>
+      <a href="?day=1086_review53&amp;mode=livedraw">LIVE DRAW</a>
     </nav>
     <div id="solvability-report" hidden></div>
     <div id="hint">Drag to orbit · SPACE to lock isometric</div>
@@ -131,7 +188,7 @@
   </div>
 
   <script type="module">
-    import './src/main.js?v=redraw-1';
+    import './src/main.js?v=paint-1';
     // Surface a boot failure instead of a blank screen.
     window.addEventListener('error', (e) => {
       if (String(e.message).match(/import|module|three/i)) {

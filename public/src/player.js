@@ -1,7 +1,7 @@
 // player.js — grid-based platformer controller with jump and gravity motion.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?solvability-25';
+import { CFG } from './config.js?paint-1';
 
 function makeCharacter(u) {
   const group = new THREE.Group();
@@ -544,6 +544,14 @@ export function createPlayer(world, hooks = {}) {
       if (layerIndex >= layers.length - 1
         || state.layer !== layerIndex || state.jumping || state.walking || state.dead) return;
       loseLife('platform-reached-bottom', layerIndex);
+    },
+    onLayerInserted(insertIndex) {
+      // A newly drawn layer is inserted into the z-ordered array. Keep the
+      // player attached to the same original WIP if it was at/above it.
+      if (state.layer < insertIndex) return;
+      state.layer += 1;
+      group.position.y = baseY(state.layer);
+      lastFeetY = group.position.y;
     },
   };
 }
