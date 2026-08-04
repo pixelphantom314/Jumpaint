@@ -1,40 +1,39 @@
-// fall.js — the stack collapses to the ground over time.
+// fall.js - all WIPs start moving at the same time toward the canvas.
 //
-// Every FALL_INTERVAL, the lowest not-yet-landed gap closes: island i+1 (and
-// everything above it, as a group) tweens down by LAYER_GAP over FALL_DURATION,
-// seating onto island i. Over the round the tower "paints" the final canvas in
-// true stroke order, bottom-up.
-//
-import { CFG } from './config.js';
+// The lowest WIP reaches the bottom first because it starts closest to it.
+// Each motion step moves every layer that is still above the bottom by one
+// layer gap, keeping the collapse fluid while preserving paint order.
+
+import { CFG } from './config.js?bottom-world-2';
 
 export function createFallScheduler(world, hooks = {}) {
   const layers = world.layers || world.islands || [];
+  const bottomY = CFG.GROUND_Y;
   const gap = CFG.LAYER_GAP;
-  const initialY = layers.map((layer, i) => CFG.GROUND_Y + i * gap);
+  const initialY = layers.map((layer, i) => bottomY + (i + 1) * gap);
   let active = false;
-  let nextGap = 0;
-  // Start immediately once inspection mode begins; subsequent gaps follow
-  // continuously as each previous gap settles.
+  let fallStep = 0;
   let timer = 0;
   let tween = null;
 
   const setLayerY = (layer, y) => {
+    const previousY = layer.mesh?.position.y ?? y;
+    layer.previousY = previousY;
     layer.y = y;
     if (layer.mesh) layer.mesh.position.y = y;
     if (layer.side) layer.side.position.y = y;
     if (layer.bottom) layer.bottom.position.y = y - (layer.depth || 0);
   };
 
-  const beginGapFall = () => {
-    const from = nextGap + 1;
-    if (from >= layers.length) return false;
+  const beginStep = () => {
+    if (fallStep >= layers.length) return false;
     tween = {
-      from,
+      step: fallStep + 1,
       elapsed: 0,
-      startY: layers.slice(from).map((layer) => layer.mesh.position.y),
+      startY: layers.map((layer) => layer.mesh?.position.y ?? bottomY),
     };
-    hooks.onFallStart?.({ gap: nextGap, from, count: layers.length - from });
-    nextGap += 1;
+    fallStep += 1;
+    hooks.onFallStart?.({ step: tween.step, count: layers.length });
     return true;
   };
 
@@ -47,7 +46,7 @@ export function createFallScheduler(world, hooks = {}) {
     stop() { active = false; },
     reset() {
       active = false;
-      nextGap = 0;
+      fallStep = 0;
       tween = null;
       timer = 0;
       layers.forEach((layer, i) => {
@@ -60,36 +59,34 @@ export function createFallScheduler(world, hooks = {}) {
       if (tween) {
         tween.elapsed += dt;
         const raw = Math.min(1, tween.elapsed / (CFG.FALL_DURATION / 1000));
-        // Smooth acceleration, constant-feeling middle, smooth landing.
-        // This keeps the underside and top face visually locked together.
         const eased = raw * raw * (3 - 2 * raw);
-        for (let i = tween.from; i < layers.length; i++) {
-          setLayerY(layers[i], tween.startY[i - tween.from] - gap * eased);
+        for (let i = 0; i < layers.length; i++) {
+          const nextY = Math.max(bottomY, tween.startY[i] - gap * eased);
+          setLayerY(layers[i], nextY);
         }
         if (raw >= 1) {
-          for (let i = tween.from; i < layers.length; i++) {
-            setLayerY(layers[i], tween.startY[i - tween.from] - gap);
+          for (let i = 0; i < layers.length; i++) {
+            setLayerY(layers[i], Math.max(bottomY, tween.startY[i] - gap));
           }
-          layers[tween.from - 1].landed = true;
-          hooks.onFallComplete?.({ gap: tween.from - 1, from: tween.from });
+          const landedIndex = tween.step - 1;
+          layers[landedIndex].landed = true;
+          hooks.onFallComplete?.({ layer: landedIndex, step: tween.step });
           tween = null;
           timer = 0;
         }
         return;
       }
-      if (nextGap >= layers.length - 1) {
+      if (fallStep >= layers.length) {
         active = false;
         hooks.onComplete?.();
         return;
       }
       timer -= dt;
-      if (timer <= 0) {
-        beginGapFall();
-      }
+      if (timer <= 0) beginStep();
     },
-    islandY(i) { return layers[i]?.mesh?.position.y ?? initialY[i] ?? CFG.GROUND_Y; },
+    islandY(i) { return layers[i]?.mesh?.position.y ?? initialY[i] ?? bottomY; },
     isFalling() { return !!tween; },
-    isComplete() { return nextGap >= layers.length - 1 && !tween; },
+    isComplete() { return fallStep >= layers.length && !tween; },
     timeToNextFall() { return Math.max(0, timer); },
   };
 }

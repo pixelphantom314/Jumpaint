@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CFG } from './config.js';
+import { CFG } from './config.js?jump-cells-2';
 
 export function applyFrustum(cam, renderer, viewSize = CFG.ORTHO_VIEW) {
   const el = renderer.domElement;
@@ -77,6 +77,8 @@ export function panVertical(rig, amount) {
   rig.cam.position.y += amount;
   rig.controls.target.y += amount;
   rig.controls.update();
+  rig.cam.lookAt(rig.controls.target);
+  rig.cam.updateProjectionMatrix();
 }
 
 export function createCameraRig(renderer, target, viewSize = CFG.ORTHO_VIEW) {
@@ -128,3 +130,4 @@ export function frameStack(rig, renderer, box, margin = 1.15) {
 
 // TODO(Day4): explode()  — tween islands from coincident-at-ground to stacked, staggered.
 // TODO(Day4): lockToIso() — animate position/quaternion/zoom to the iso rig, then disable controls.
+

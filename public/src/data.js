@@ -23,7 +23,6 @@ export function loadPixelTexture(url) {
     );
   });
 }
-
 // Consumes days/<day>/islands.json (see README "islands.json contract").
 export async function loadDay(day) {
   const base = `days/${day}`;
@@ -38,3 +37,4 @@ export async function loadDay(day) {
   data._base = base;
   return data;
 }
+

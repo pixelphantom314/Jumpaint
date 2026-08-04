@@ -1,7 +1,7 @@
 // world.js — scene, background, ground, and the stack of painted layers.
 
 import * as THREE from 'three';
-import { CFG } from './config.js';
+import { CFG } from './config.js?bottom-world-2';
 import { loadPixelTexture } from './data.js';
 
 export function createWorld(scene, bgColor = CFG.BG_COLOR) {
@@ -32,10 +32,102 @@ export function buildPlaceholderStack(world, n = CFG.ISLAND_COUNT) {
     });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CFG.PLANE_W, CFG.PLANE_W), mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = CFG.GROUND_Y + i * CFG.LAYER_GAP;
+    mesh.position.y = CFG.GROUND_Y + (i + 1) * CFG.LAYER_GAP;
     world.scene.add(mesh);
     world.layers.push({ index: i, mesh, y: mesh.position.y, mask: null, landed: false });
   }
+  return world.layers;
+}
+
+// Static movement laboratory: two solid islands on layers 0 and 1. It uses
+// the same mask/layer contract as a baked day, but has no WIPs to collapse.
+export function buildCharacterTestArena(world, grid = CFG.GRID_N) {
+  const center = (grid - 1) / 2;
+  const cellW = CFG.PLANE_W / grid;
+  const depth = CFG.PLANE_W * CFG.PLATFORM_DEPTH_CELLS / grid;
+  const tileColors = [
+    new THREE.Color(0xb85e32),
+    new THREE.Color(0xe0a44c),
+    new THREE.Color(0x2f7f86),
+    new THREE.Color(0x69b6a4),
+  ];
+
+  const createArenaLayer = (index, radiusCells, options = {}) => {
+    const y = options.y ?? (CFG.GROUND_Y + (index + 1) * CFG.LAYER_GAP);
+    const offsetXCells = options.offsetXCells || 0;
+    const offsetZCells = options.offsetZCells || 0;
+    const islandCenterX = center + offsetXCells;
+    const islandCenterY = center + offsetZCells;
+    const offsetXWorld = offsetXCells * cellW;
+    const offsetZWorld = offsetZCells * cellW;
+    const radius = CFG.PLANE_W * radiusCells / grid;
+    const mask = Array.from({ length: grid * grid }, (_, cellIndex) => {
+      const gx = cellIndex % grid;
+      const gy = Math.floor(cellIndex / grid);
+      return ((gx - islandCenterX) ** 2 + (gy - islandCenterY) ** 2 <= radiusCells ** 2) ? '1' : '0';
+    }).join('');
+    const top = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 48),
+      new THREE.MeshBasicMaterial({ color: 0x6a431f, side: THREE.DoubleSide }),
+    );
+    top.rotation.x = -Math.PI / 2;
+    top.position.y = y - 0.01;
+    top.position.x = offsetXWorld;
+    top.position.z = offsetZWorld;
+    const side = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, depth, 48),
+      new THREE.MeshBasicMaterial({ color: 0x2d5662 }),
+    );
+    side.position.set(offsetXWorld, y - depth / 2, offsetZWorld);
+    const bottom = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 48),
+      new THREE.MeshBasicMaterial({ color: CFG.BOTTOM_TINT, side: THREE.DoubleSide }),
+    );
+    bottom.rotation.x = -Math.PI / 2;
+    bottom.position.y = y - depth;
+    bottom.position.x = offsetXWorld;
+    bottom.position.z = offsetZWorld;
+    const positions = [];
+    const colors = [];
+    const indices = [];
+    for (let gy = 0; gy < grid; gy++) for (let gx = 0; gx < grid; gx++) {
+      if (mask[gy * grid + gx] !== '1') continue;
+      const x0 = (gx - grid / 2 + 0.06) * cellW;
+      const x1 = (gx - grid / 2 + 0.94) * cellW;
+      const z0 = (gy - grid / 2 + 0.06) * cellW;
+      const z1 = (gy - grid / 2 + 0.94) * cellW;
+      const start = positions.length / 3;
+      positions.push(
+        x0 + offsetXWorld, y + 0.015, z0 + offsetZWorld,
+        x1 + offsetXWorld, y + 0.015, z0 + offsetZWorld,
+        x1 + offsetXWorld, y + 0.015, z1 + offsetZWorld,
+        x0 + offsetXWorld, y + 0.015, z1 + offsetZWorld,
+      );
+      const isSpawn = index === 0 && gx === Math.floor(center) && gy === Math.floor(center);
+      const color = isSpawn ? new THREE.Color(CFG.ACCENT) : tileColors[(gx + gy * 2 + index) % tileColors.length];
+      colors.push(color.r, color.g, color.b, color.r, color.g, color.b, color.r, color.g, color.b, color.r, color.g, color.b);
+      indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    }
+    const tileGeometry = new THREE.BufferGeometry();
+    tileGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    tileGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    tileGeometry.setIndex(indices);
+    const tileMesh = new THREE.Mesh(tileGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    world.scene.add(side, bottom, top, tileMesh);
+    return { index, mesh: top, tileMesh, side, bottom, depth, mask, grid,
+      spawn: { gx: Math.floor(center), gy: Math.floor(center) }, y, landed: false };
+  };
+
+  const largeRadiusCells = Math.floor(grid * 0.34);
+  const smallRadiusCells = Math.floor(grid * 0.17);
+  world.layers.push(createArenaLayer(0, largeRadiusCells));
+  world.layers.push(createArenaLayer(1, smallRadiusCells));
+  world.layers.push(createArenaLayer(2, smallRadiusCells, {
+    // Platform 2 sits halfway between layer 0 and layer 1: Y = 0.6.
+    y: CFG.GROUND_Y + CFG.LAYER_GAP * 1.5,
+    // Center the third platform on the right border of layer 0.
+    offsetXCells: largeRadiusCells,
+  }));
   return world.layers;
 }
 
@@ -102,7 +194,7 @@ export async function buildStack(world, dayData) {
     });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CFG.PLANE_W, CFG.PLANE_W), mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = CFG.GROUND_Y + isl.index * CFG.LAYER_GAP;
+    mesh.position.y = CFG.GROUND_Y + (isl.index + 1) * CFG.LAYER_GAP;
     const depth = CFG.PLANE_W * CFG.PLATFORM_DEPTH_CELLS / 64;
     const silhouette = buildSilhouetteGeometry(texs[k].image, depth);
     const bottomMat = new THREE.MeshBasicMaterial({
@@ -145,5 +237,6 @@ export async function buildStack(world, dayData) {
 }
 
 export function topStackY(n = CFG.ISLAND_COUNT) {
-  return CFG.GROUND_Y + (n - 1) * CFG.LAYER_GAP;
+  return CFG.GROUND_Y + n * CFG.LAYER_GAP;
 }
+

@@ -12,7 +12,7 @@ export const CFG = {
   // --- world / render ---
   PLANE_W:   10,        // world size of one 256px island plane.
   LAYER_GAP: 1.2,       // vertical spacing between stacked islands.
-  GROUND_Y:  0,
+  GROUND_Y:  0,         // the bottom/canvas surface; layer 0 starts one gap above it.
   BG_COLOR:  0x1E2735,  // BasePaint background (fallback if palette[0] missing).
   ACCENT:    0xfde047,  // BasePaint accent (yellow).
   HEADER:    0x073eb1,  // BasePaint header (blue).
@@ -30,18 +30,20 @@ export const CFG = {
   EXPLODE_MS: 1400,
   EXPLODE_STAGGER_MS: 90,
   LOCK_MS: 900,
-  // Temporary inspection mode: run WIP collapse without entering gameplay
-  // camera/player mode. Disable when character physics work resumes.
-  WORLD_PHYSICS_ONLY: true,
+  // Inspection modes are selected with ?mode=world or ?mode=character.
+  // These legacy flags remain for compatibility with older cached modules.
+  WORLD_PHYSICS_ONLY: false,
+  CHARACTER_PHYSICS_INSPECTION: false,
 
   // --- movement / physics ---
   PLAN_TIME: 30,
   MOVE_SPEED: 5.2,
-  JUMP_SPEED: 6.4,
+  JUMP_SPEED: 7.2,
+  JUMP_CELLS: 3,        // directional jump distance: A -> D over B and C
   GRAVITY: 18,
   JUMP_COOLDOWN: 0.12,
-  PLAYER_LIFT: 0.15,
-  FALL_Y: -14,
+  PLAYER_LIFT: 0.04,
+  FALL_Y: -0.8,         // crossing the bottom surface counts as a lost life.
 
   // --- fall / difficulty (the main dial for feel) ---
   FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.
@@ -55,3 +57,4 @@ export const CFG = {
 
 // Derived
 export const CELL_W = CFG.PLANE_W / CFG.GRID_N;
+

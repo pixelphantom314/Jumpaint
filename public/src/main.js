@@ -5,12 +5,12 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js';
-import { createWorld, buildStack, buildPlaceholderStack } from './world.js?review53-2';
+import { CFG } from './config.js?bottom-world-2';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-2';
 import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack, panVertical } from './camera.js';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?review53-2';
-import { createFallScheduler } from './fall.js';
+import { createPlayer } from './player.js?bottom-world-2';
+import { createFallScheduler } from './fall.js?bottom-world-2';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -23,6 +23,12 @@ boot().catch((e) => {
 
 async function boot() {
   let state = STATE.LOADING;
+  const params = new URLSearchParams(window.location.search);
+  const requestedMode = params.get('mode');
+  const mode = ['world', 'character', 'test', 'game'].includes(requestedMode) ? requestedMode : 'game';
+  const worldInspection = mode === 'world';
+  const characterInspection = mode === 'character';
+  const physicsTest = mode === 'test';
 
   // --- renderer ---
   const canvas = document.getElementById('game');
@@ -43,8 +49,13 @@ async function boot() {
   const requestedDay = new URLSearchParams(window.location.search).get('day') || CFG.START_DAY;
   try {
     day = await loadDay(requestedDay);
-    await buildStack(world, day);
-    setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
+    if (characterInspection) buildCharacterTestArena(world, day.grid);
+    else await buildStack(world, day);
+    setDayLabel(characterInspection
+      ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
+      : physicsTest
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · REAL PHYSICS TEST · ${world.layers.length} LAYERS`
+      : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
   } catch (err) {
     console.warn('[boot] no baked day, using placeholder stack:', err.message);
     buildPlaceholderStack(world);
@@ -56,11 +67,12 @@ async function boot() {
   let planningActive = false;
   const player = day
     ? createPlayer(world, {
-      onFell: () => flash('You fell — back to the first WIP'),
+      onFell: ({ respawnLayer = 0, livesLost = 0 } = {}) => flash(`LIFE LOST ${livesLost} / respawned on layer ${respawnLayer}`),
       onPlatformChanged: () => updatePlayableVisibility(),
     })
     : null;
   const fall = day ? createFallScheduler(world, {
+    onFallComplete: ({ layer }) => player?.onLayerReachedBottom(layer),
     onComplete: () => flash('Canvas painted — all WIPs reached the bottom'),
   }) : null;
 
@@ -82,10 +94,34 @@ async function boot() {
     ArrowLeft: [-1, 0], KeyA: [-1, 0],
     ArrowRight: [1, 0], KeyD: [1, 0],
   };
+  const heldKeys = new Set();
   window.addEventListener('keydown', (e) => {
-    if (state === STATE.ORBIT && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.code)) {
+    heldKeys.add(e.code);
+    // In the character sandbox, SPACE is also a quick test entry: it ends
+    // planning and launches the first jump immediately, so physics can be
+    // tested without waiting for the 30-second inspection timer.
+    if (state === STATE.ORBIT && planningActive && (characterInspection || physicsTest) && e.code === 'Space') {
       e.preventDefault();
-      const amount = e.code === 'ArrowUp' ? 0.5 : e.code === 'ArrowDown' ? -0.5 : e.code === 'PageUp' ? 2.5 : -2.5;
+      lockPlay();
+      player?.jump();
+      return;
+    }
+    const verticalKey = e.code || e.key;
+    const cameraVerticalKeys = state === STATE.ORBIT
+      ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyW', 'KeyS', 'w', 's', 'KeyR', 'KeyF', 'r', 'f']
+      : worldInspection
+        ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyW', 'KeyS', 'w', 's']
+        : characterInspection || physicsTest
+          ? ['PageUp', 'PageDown', 'KeyR', 'KeyF', 'r', 'f']
+          : ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'];
+    if ((state === STATE.ORBIT || (state === STATE.PLAY
+      && (worldInspection || characterInspection || physicsTest)))
+      && cameraVerticalKeys.includes(verticalKey)) {
+      e.preventDefault();
+      const amount = ['ArrowUp', 'KeyW', 'w', 'PageUp', 'KeyR', 'r'].includes(verticalKey)
+        ? (['PageUp', 'KeyR', 'r'].includes(verticalKey) ? 6 : 2)
+        : ['ArrowDown', 'KeyS', 's'].includes(verticalKey) ? -2
+          : -6;
       panVertical(rig, amount);
       return;
     }
@@ -93,10 +129,24 @@ async function boot() {
       e.preventDefault(); startPlanning(); return;
     }
     if (state !== STATE.PLAY || !player) return;
-    if (KEYS[e.code]) { e.preventDefault(); player.move(...KEYS[e.code]); }
-    else if (e.code === 'Space') { e.preventDefault(); player.jump(); }
+    if (KEYS[e.code]) {
+      e.preventDefault();
+      // Support either key order: SPACE+direction and direction+SPACE both
+      // become the same directional parabolic jump. A later direction key
+      // replaces an already-started vertical jump immediately.
+      if (heldKeys.has('Space') && !e.repeat) player.jump(...KEYS[e.code]);
+      else player.move(...KEYS[e.code]);
+    }
+    else if (e.code === 'Space') {
+      e.preventDefault();
+      // Combine SPACE with the currently held walk direction for a
+      // directional parabolic jump.
+      const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1] || [0, 0];
+      player.jump(...direction);
+    }
     else if (e.code === 'KeyO' || e.code === 'Escape') { e.preventDefault(); toOrbit(); }
   });
+  window.addEventListener('keyup', (e) => heldKeys.delete(e.code));
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -116,10 +166,19 @@ async function boot() {
       rig.controls.update();
     } else if (state === STATE.PLAY && player) {
       fall?.update(dt);
-      if (CFG.WORLD_PHYSICS_ONLY) {
+      if (worldInspection) {
         // Physics inspection keeps the exploded-level orbit camera interactive.
         rig.controls.update();
+      } else if (characterInspection || physicsTest) {
+        // Character sandbox: update movement, but keep the full-level orbit
+        // camera and never advance the WIP collapse scheduler.
+        player.update(dt);
+        rig.controls.update();
       } else {
+        // Keep walking while a direction is held instead of depending on
+        // operating-system key-repeat timing.
+        const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1];
+        if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
         // Gameplay camera follows the character only in normal game mode.
         const p = player.worldPos();
@@ -127,7 +186,7 @@ async function boot() {
         rig.target.lerp(tmp, CFG.FOLLOW_LERP);
         setThirdPersonIso(rig.cam, rig.target);
         updatePlayableVisibility();
-        if (player.atGoal()) finishPlay();
+        if (player.atGoal() && fall?.isComplete()) finishPlay();
       }
     } else if (rig.controls.enabled) {
       rig.controls.update();
@@ -138,7 +197,8 @@ async function boot() {
   function startPlanning() {
     planningActive = true;
     planningLeft = CFG.PLAN_TIME;
-    player.show();
+    if (worldInspection) player.hide();
+    else player.show();
     world.ground.visible = true;
     rig.controls.enabled = true;
     setState(STATE.ORBIT);
@@ -149,16 +209,23 @@ async function boot() {
     planningActive = false;
     rig.controls.enabled = false;
     setTimer(0);
-    if (CFG.WORLD_PHYSICS_ONLY) {
-      // Inspection mode deliberately keeps the full exploded world visible.
-      // The collapse scheduler runs, but no player or close camera is used.
-      player.hide();
+    if (worldInspection || characterInspection || physicsTest) {
+      // Inspection modes keep the full exploded world visible. The character
+      // sandbox updates the player but deliberately does not start collapse.
+      // Keep the character rendered during inspection as well; this prevents
+      // the collapse transition from making the player appear to disappear.
+      if (characterInspection || physicsTest) player.show();
+      else player.hide();
       rig.controls.enabled = true;
       world.ground.visible = true;
       world.layers.forEach((o) => {
-        [o.mesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
       });
-      fall?.start();
+      // Re-enter the sandbox from a deterministic full-level inspection view,
+      // even if the previous session left the camera in close gameplay mode.
+      frameStack(rig, renderer, islandBox);
+      rig.controls.enabled = true;
+      if (worldInspection || physicsTest) fall?.start();
       setTimer(0);
       setState(STATE.PLAY);
       return;
@@ -183,7 +250,7 @@ async function boot() {
     player.hide();
     world.ground.visible = true;
     world.layers.forEach((o) => {
-      [o.mesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+      [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
     });
     frameStack(rig, renderer, islandBox); // re-center + fit the stack
     setTimer(planningLeft);
@@ -192,10 +259,16 @@ async function boot() {
 
   function updatePlayableVisibility() {
     if (!player || state !== STATE.PLAY) return;
+    if (worldInspection || characterInspection || physicsTest) {
+      world.layers.forEach((o) => {
+        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
+      });
+      return;
+    }
     const current = player.state.layer;
     world.layers.forEach((o) => {
       const visible = o.index <= current + 1;
-      [o.mesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = visible; });
+      [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = visible; });
     });
   }
 
@@ -210,7 +283,13 @@ async function boot() {
     if (!hint) return;
     hint.textContent =
       s === STATE.ORBIT ? (planningActive ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · camera locks when timer ends' : (player ? 'Orbit / zoom · Arrow keys or PageUp/PageDown move vertically · ENTER to begin planning' : 'Orbit / zoom'))
-      : s === STATE.PLAY ? (CFG.WORLD_PHYSICS_ONLY ? 'Drag to orbit · watching WIPs fall into the canvas' : 'WASD/Arrows jump · SPACE jump in place · O reopen the plan view')
+      : s === STATE.PLAY ? (worldInspection
+        ? 'WORLD PHYSICS · Drag to orbit · watching WIPs fall into the canvas'
+        : characterInspection
+          ? 'CHARACTER TEST ARENA · colored cells · SPACE + direction jumps 3 cells'
+          : physicsTest
+            ? 'PHYSICS TEST · WASD/Arrows move · SPACE jump · Drag to orbit · PageUp/PageDown vertical camera'
+            : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
   }
 
@@ -235,3 +314,4 @@ function setDayLabel(text) {
   const el = document.getElementById('day-label');
   if (el) el.textContent = text;
 }
+
