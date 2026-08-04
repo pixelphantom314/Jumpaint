@@ -49,6 +49,11 @@ async function boot() {
   let introTourActive = introTourRequested;
   let introTourStep = 0;
   let introTourElapsed = 0;
+  let introDemoPath = -1;
+  let introDemoActions = [];
+  let introDemoActionIndex = 0;
+  let introDemoWait = 0;
+  let introDemoJumpStarted = false;
 
   // --- renderer ---
   const canvas = document.getElementById('game');
@@ -455,49 +460,162 @@ async function boot() {
     introTourElapsed = 0;
   }
 
+  function introCameraFrame(target, yaw, pitch, viewSize) {
+    const distance = 200;
+    rig.target.copy(target);
+    rig.controls.target.copy(target);
+    rig.cam.position.set(
+      target.x + distance * Math.cos(pitch) * Math.sin(yaw),
+      target.y + distance * Math.sin(pitch),
+      target.z + distance * Math.cos(pitch) * Math.cos(yaw),
+    );
+    rig.cam.up.set(0, 1, 0);
+    rig.viewSize = viewSize;
+    applyFrustum(rig.cam, renderer, rig.viewSize);
+    rig.cam.lookAt(target);
+    rig.cam.updateProjectionMatrix();
+  }
+
+  function introStartTarget() {
+    const p = player?.worldPos?.() || islandBox.getCenter(new THREE.Vector3());
+    return new THREE.Vector3(p.x, p.y, p.z);
+  }
+
+  function beginIntroCharacterDemo(pathIndex) {
+    introDemoPath = pathIndex;
+    introDemoActionIndex = 0;
+    introDemoWait = 0.65;
+    introDemoJumpStarted = false;
+    introDemoActions = [];
+    const layer = world.layers[player?.state?.layer ?? 0];
+    const grid = player?.grid || CFG.GRID_N;
+    const originX = player?.state?.cx ?? Math.floor(grid / 2);
+    const originY = player?.state?.cy ?? Math.floor(grid / 2);
+    const directions = [
+      [0, -1], // north
+      [0, 1],  // south
+      [-1, 0], // west
+      [1, 0],  // east
+    ];
+    const isSolid = (gx, gy) => gx >= 0 && gy >= 0 && gx < grid && gy < grid
+      && layer?.mask?.[gy * grid + gx] === '1';
+    for (const [dx, dz] of directions) {
+      if (!isSolid(originX + dx, originY + dz)) continue;
+      // Visit one valid neighboring cell, then return to the spawn cell.
+      introDemoActions.push([dx, dz], [-dx, -dz]);
+    }
+    player?.show();
+  }
+
+  function updateIntroCharacterDemo(dt) {
+    // The demo uses the real walk and jump controller, but does not start the
+    // fall scheduler. It therefore cannot spend lives or alter the level.
+    player?.update(dt);
+    if (!player || player.state.walking || player.state.jumping) return;
+    if (introDemoWait > 0) {
+      introDemoWait = Math.max(0, introDemoWait - dt);
+      return;
+    }
+    if (introDemoActionIndex < introDemoActions.length) {
+      const [dx, dz] = introDemoActions[introDemoActionIndex++];
+      player.move(dx, dz);
+      introDemoWait = 0.16;
+      return;
+    }
+    if (!introDemoJumpStarted) {
+      introDemoJumpStarted = true;
+      player.jump(0, 0);
+    }
+  }
+
   function updateIntroTour(dt) {
-    const stepDuration = introTourStep % 2 === 0 ? 2.4 : 6.2;
+    // Each path has a readable outbound and return journey. The character
+    // demonstration happens only at the close end of the outbound journey.
+    // Paths 0 and 1 use different orbit angles; both return to the centered
+    // XY view before the next path begins.
+    const stepDurations = [1.4, 2.2, 5.4, 2.8, 6.2, 2.2, 5.4, 2.8];
+    const stepDuration = stepDurations[introTourStep % 8] || 1.4;
     introTourElapsed += dt;
     const progress = Math.min(1, introTourElapsed / stepDuration);
     const eased = progress * progress * (3 - 2 * progress);
 
-    if (introTourStep % 2 === 0) {
+    const localStep = introTourStep % 8;
+    const pathIndex = Math.floor(introTourStep / 8);
+    const variant = pathIndex === 1;
+    const path = variant
+      ? { farYaw: 1.25, farPitch: 0.58, closeYaw: -0.9, closePitch: 0.5 }
+      : { farYaw: -0.25, farPitch: 0.46, closeYaw: 0.95, closePitch: 0.62 };
+    const farViewSize = Math.max(
+      CFG.PLANE_W * 1.5,
+      (islandBox.max.y - islandBox.min.y) * 0.75,
+    );
+    const closeViewSize = CFG.PLAY_VIEW * 1.15;
+    const center = islandBox.getCenter(new THREE.Vector3());
+    const topTarget = new THREE.Vector3(center.x, islandBox.max.y, center.z);
+    const verticalEnd = new THREE.Vector3(center.x, introStartTarget().y, center.z);
+    const startTarget = introStartTarget();
+
+    if (localStep === 0) {
       setFlatOverview();
+    } else if (localStep === 1) {
+      // Pull back from the full redraw, revealing the vertical level.
+      const pitch = THREE.MathUtils.lerp(Math.PI / 2 - 0.06, path.farPitch, eased);
+      const yaw = THREE.MathUtils.lerp(0, path.farYaw, eased);
+      const viewSize = THREE.MathUtils.lerp(CFG.PLANE_W * 0.62, farViewSize, eased);
+      introCameraFrame(topTarget, yaw, pitch, viewSize);
+    } else if (localStep === 2) {
+      // Keep the X/Z route centered while the camera travels downward through
+      // the WIP stack toward the layer containing the spawn island.
+      const target = new THREE.Vector3(
+        verticalEnd.x,
+        THREE.MathUtils.lerp(topTarget.y, verticalEnd.y, eased),
+        verticalEnd.z,
+      );
+      introCameraFrame(target, path.farYaw, path.farPitch, farViewSize);
+    } else if (localStep === 3) {
+      // Finish by moving onto the exact spawn island and zooming in.
+      const target = verticalEnd.clone().lerp(startTarget, eased);
+      const yaw = THREE.MathUtils.lerp(path.farYaw, path.closeYaw, eased);
+      const pitch = THREE.MathUtils.lerp(path.farPitch, path.closePitch, eased);
+      const viewSize = THREE.MathUtils.lerp(farViewSize, closeViewSize, eased);
+      introCameraFrame(target, yaw, pitch, viewSize);
+    } else if (localStep === 4) {
+      // The camera is now over the real spawn island. No neighboring cells
+      // are highlighted; the character alone demonstrates valid movement.
+      if (introDemoPath !== pathIndex) beginIntroCharacterDemo(pathIndex);
+      introCameraFrame(startTarget, path.closeYaw, path.closePitch, closeViewSize);
+      updateIntroCharacterDemo(dt);
+    } else if (localStep === 5) {
+      // Reverse the close approach while the character remains visible.
+      const target = startTarget.clone().lerp(verticalEnd, eased);
+      const yaw = THREE.MathUtils.lerp(path.closeYaw, path.farYaw, eased);
+      const pitch = THREE.MathUtils.lerp(path.closePitch, path.farPitch, eased);
+      const viewSize = THREE.MathUtils.lerp(closeViewSize, farViewSize, eased);
+      introCameraFrame(target, yaw, pitch, viewSize);
+    } else if (localStep === 6) {
+      // Continue the reverse journey upward through the stack.
+      const target = new THREE.Vector3(
+        verticalEnd.x,
+        THREE.MathUtils.lerp(verticalEnd.y, topTarget.y, eased),
+        verticalEnd.z,
+      );
+      introCameraFrame(target, path.farYaw, path.farPitch, farViewSize);
     } else {
-      const target = islandBox.getCenter(new THREE.Vector3());
-      target.y = islandBox.max.y;
-      const variant = introTourStep === 3;
-      const yawStart = variant ? Math.PI * 1.15 : -Math.PI * 0.15;
-      const yawTravel = variant ? -Math.PI * 1.55 : Math.PI * 1.65;
-      const yaw = yawStart + yawTravel * eased;
-      const pitch = THREE.MathUtils.lerp(
-        variant ? 0.52 : 0.36,
-        variant ? 0.82 : 0.68,
-        eased,
-      );
-      const distance = 200;
-      rig.target.copy(target);
-      rig.controls.target.copy(target);
-      rig.cam.position.set(
-        target.x + distance * Math.cos(pitch) * Math.sin(yaw),
-        target.y + distance * Math.sin(pitch),
-        target.z + distance * Math.cos(pitch) * Math.cos(yaw),
-      );
-      rig.cam.up.set(0, 1, 0);
-      rig.viewSize = THREE.MathUtils.lerp(
-        variant ? CFG.PLANE_W * 0.72 : CFG.PLANE_W * 0.62,
-        variant ? CFG.PLANE_W * 0.38 : CFG.PLANE_W * 0.46,
-        eased,
-      );
-      applyFrustum(rig.cam, renderer, rig.viewSize);
-      rig.cam.lookAt(target);
-      rig.cam.updateProjectionMatrix();
+      // Tilt back to the original centered XY redraw view.
+      const pitch = THREE.MathUtils.lerp(path.farPitch, Math.PI / 2 - 0.06, eased);
+      const yaw = THREE.MathUtils.lerp(path.farYaw, 0, eased);
+      const viewSize = THREE.MathUtils.lerp(farViewSize, CFG.PLANE_W * 0.62, eased);
+      introCameraFrame(topTarget, yaw, pitch, viewSize);
+      if (progress > 0.72) player?.hide();
     }
 
     if (progress >= 1) {
       introTourElapsed = 0;
-      introTourStep = (introTourStep + 1) % 4;
-      if (introTourStep % 2 === 0) setFlatOverview();
+      introTourStep = (introTourStep + 1) % 16;
+      if (introTourStep % 8 === 0 || introTourStep % 8 === 1) {
+        setFlatOverview();
+        player?.hide();
+      }
     }
   }
 
