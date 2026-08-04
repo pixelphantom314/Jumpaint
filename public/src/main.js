@@ -5,12 +5,12 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-7';
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-7';
-import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, frameStack, panVertical } from './camera.js?bottom-world-7';
+import { CFG } from './config.js?bottom-world-8';
+import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack } from './world.js?bottom-world-8';
+import { createCameraRig, applyFrustum, setIso, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?bottom-world-8';
 import { loadDay } from './data.js';
-import { createPlayer } from './player.js?bottom-world-7';
-import { createFallScheduler } from './fall.js?bottom-world-7';
+import { createPlayer } from './player.js?bottom-world-8';
+import { createFallScheduler } from './fall.js?bottom-world-8';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -170,21 +170,31 @@ async function boot() {
         // Physics inspection keeps the exploded-level orbit camera interactive.
         rig.controls.update();
       } else if (characterInspection || physicsTest) {
-        // Character sandbox: update movement, but keep the full-level orbit
-        // camera and never advance the WIP collapse scheduler.
+        // Character sandbox: keep movement cell-based, but let TEST use the
+        // same facing-aware third-person camera as the real game.
+        const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1];
+        player.setMovementIntent(...(direction || [0, 0]));
+        if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
-        rig.controls.update();
+        if (physicsTest) {
+          const p = player.worldPos();
+          tmp.set(p.x, p.y, p.z);
+          setThirdPersonIso(rig.cam, tmp, player.facing());
+        } else {
+          rig.controls.update();
+        }
       } else {
         // Keep walking while a direction is held instead of depending on
         // operating-system key-repeat timing.
         const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1];
+        player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
         // Gameplay camera follows the character only in normal game mode.
         const p = player.worldPos();
         tmp.set(p.x, p.y, p.z);
         rig.target.lerp(tmp, CFG.FOLLOW_LERP);
-        setThirdPersonIso(rig.cam, rig.target);
+        setThirdPersonIso(rig.cam, rig.target, player.facing());
         updatePlayableVisibility();
         if (player.atGoal() && fall?.isComplete()) finishPlay();
       }
@@ -216,15 +226,28 @@ async function boot() {
       // the collapse transition from making the player appear to disappear.
       if (characterInspection || physicsTest) player.show();
       else player.hide();
-      enableInspectionCamera();
+      if (physicsTest) rig.controls.enabled = false;
+      else enableInspectionCamera();
       world.ground.visible = true;
       world.layers.forEach((o) => {
         [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
       });
-      // Re-enter the sandbox from a deterministic full-level inspection view,
-      // even if the previous session left the camera in close gameplay mode.
-      frameStack(rig, renderer, islandBox);
-      enableInspectionCamera();
+      if (physicsTest) {
+        // TEST mode exercises the real close camera. Press O to return to the
+        // orbit/planning view when the whole stack needs inspection.
+        resetThirdPersonCamera(rig.cam);
+        const p = player.worldPos();
+        rig.target.set(p.x, p.y, p.z);
+        rig.cam.zoom = 1;
+        rig.viewSize = CFG.PLAY_VIEW;
+        applyFrustum(rig.cam, renderer, rig.viewSize);
+        setThirdPersonIso(rig.cam, rig.target, player.facing());
+      } else {
+        // Re-enter inspection from a deterministic full-level view, even if
+        // the previous session left the camera in close gameplay mode.
+        frameStack(rig, renderer, islandBox);
+        enableInspectionCamera();
+      }
       if (worldInspection || physicsTest) fall?.start();
       setTimer(0);
       setState(STATE.PLAY);
@@ -252,6 +275,7 @@ async function boot() {
     world.layers.forEach((o) => {
       [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = true; });
     });
+    resetThirdPersonCamera(rig.cam);
     frameStack(rig, renderer, islandBox); // re-center + fit the stack
     setTimer(planningLeft);
     setState(STATE.ORBIT);
@@ -297,7 +321,7 @@ async function boot() {
         : characterInspection
           ? 'CHARACTER TEST ARENA · colored cells · SPACE + direction jumps 3 cells'
           : physicsTest
-            ? 'PHYSICS TEST · WASD/Arrows move · SPACE jump · Left-drag orbit · wheel zoom · right/middle-drag pan · PageUp/PageDown vertical camera'
+            ? 'PHYSICS TEST · WASD/Arrows move · SPACE jump · camera follows facing · O opens orbit view'
             : 'REAL GAME · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
   }

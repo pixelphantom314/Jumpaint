@@ -27,6 +27,8 @@ export const CFG = {
   ORTHO_VIEW: 14,       // half-height (world units) the ortho frustum shows; smaller = zoomed in.
   PLAY_VIEW:  3.2,      // close third-person gameplay view.
   FOLLOW_LERP: 0.15,    // camera-follow smoothing per frame.
+  CAMERA_SIDE_OFFSET: 0.72, // keeps the auto camera dimetric while staying behind the player.
+  CAMERA_LOOK_AHEAD: 1.8,   // world units the camera looks ahead of the character.
   EXPLODE_MS: 1400,
   EXPLODE_STAGGER_MS: 90,
   LOCK_MS: 900,
@@ -39,11 +41,16 @@ export const CFG = {
   PLAN_TIME: 30,
   MOVE_SPEED: 5.2,
   JUMP_SPEED: 7.2,
-  JUMP_CELLS: 3,        // directional jump distance: A -> D over B and C
+  JUMP_BASE_CELLS: 1,         // directional range with no run-up.
+  JUMP_CELLS_PER_MOMENTUM: 2, // each completed run-up cell adds this much range.
+  JUMP_MAX_CELLS: 7,          // super-jump cap; the solvability validator comes later.
+  MOMENTUM_MAX_CELLS: 3,      // consecutive grounded cells that can be banked.
+  JUMP_MOMENTUM_SPEED: 1.1,   // extra vertical launch speed per banked cell.
   GRAVITY: 18,
   JUMP_COOLDOWN: 0.12,
   PLAYER_LIFT: 0.04,
   FALL_Y: -0.8,         // crossing the bottom surface counts as a lost life.
+  LEVEL_BORDER_CELLS: 1, // safe margin beyond the baked canvas before a life is lost.
 
   // --- fall / difficulty (the main dial for feel) ---
   FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.
@@ -57,4 +64,3 @@ export const CFG = {
 
 // Derived
 export const CELL_W = CFG.PLANE_W / CFG.GRID_N;
-

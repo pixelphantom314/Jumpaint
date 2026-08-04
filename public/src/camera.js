@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CFG } from './config.js?bottom-world-7';
+import { CFG } from './config.js?bottom-world-8';
 
 export function applyFrustum(cam, renderer, viewSize = CFG.ORTHO_VIEW) {
   const el = renderer.domElement;
@@ -52,22 +52,46 @@ export function setOverPlatform(cam, target) {
   cam.updateProjectionMatrix();
 }
 
-// Close third-person isometric view for play. The focus point is deliberately
-// ahead and above the player, which places the character in the lower third of
-// the frame and keeps the route immediately in front readable.
-export function setThirdPersonIso(cam, player, focus = new THREE.Vector3()) {
+// Close third-person isometric view for play. The character's local +Z face
+// is the eyes/front side. The camera stays behind and slightly to one side of
+// that facing direction, so the player can see the route they are choosing.
+export function setThirdPersonIso(cam, player, facing = { x: 0, z: -1 }) {
   const d = 40;
   const p = CFG.ISO_PITCH;
-  const y = CFG.ISO_YAW;
-  focus.copy(player).add(new THREE.Vector3(-2.2, 0.9, -2.2));
-  cam.position.set(
-    player.x + d * Math.cos(p) * Math.sin(y),
+  const fx = Number(facing?.x) || 0;
+  const fz = Number(facing?.z) || -1;
+  const length = Math.hypot(fx, fz) || 1;
+  const nx = fx / length;
+  const nz = fz / length;
+  // Perpendicular side offset preserves a dimetric/isometric silhouette while
+  // still keeping the camera behind the character.
+  const sx = -nz;
+  const sz = nx;
+  const desiredPosition = new THREE.Vector3(
+    player.x - nx * d * Math.cos(p) + sx * d * CFG.CAMERA_SIDE_OFFSET * Math.cos(p),
     player.y + d * Math.sin(p) + 1.2,
-    player.z + d * Math.cos(p) * Math.cos(y),
+    player.z - nz * d * Math.cos(p) + sz * d * CFG.CAMERA_SIDE_OFFSET * Math.cos(p),
   );
+  const desiredFocus = new THREE.Vector3(
+    player.x + nx * CFG.CAMERA_LOOK_AHEAD,
+    player.y + 0.9,
+    player.z + nz * CFG.CAMERA_LOOK_AHEAD,
+  );
+  const smooth = Number.isFinite(CFG.FOLLOW_LERP) ? CFG.FOLLOW_LERP : 0.15;
+  if (!cam.userData.thirdPersonFocus) {
+    cam.userData.thirdPersonFocus = desiredFocus.clone();
+    cam.position.copy(desiredPosition);
+  } else {
+    cam.userData.thirdPersonFocus.lerp(desiredFocus, smooth);
+    cam.position.lerp(desiredPosition, smooth);
+  }
   cam.up.set(0, 1, 0);
-  cam.lookAt(focus);
+  cam.lookAt(cam.userData.thirdPersonFocus);
   cam.updateProjectionMatrix();
+}
+
+export function resetThirdPersonCamera(cam) {
+  delete cam.userData.thirdPersonFocus;
 }
 
 // Move the inspection camera and its orbit target together along world Y.

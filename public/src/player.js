@@ -1,7 +1,7 @@
 // player.js — grid-based platformer controller with jump and gravity motion.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?bottom-world-7';
+import { CFG } from './config.js?bottom-world-8';
 
 function makeCharacter(u) {
   const group = new THREE.Group();
@@ -16,13 +16,21 @@ function makeCharacter(u) {
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
   );
   head.position.y = h + u * 0.21;
+  // The character's local +Z face is the eyes/front side. This tiny visor is
+  // intentionally simple but makes facing changes readable in TEST mode.
+  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x1e2735 });
+  const eyeGeometry = new THREE.BoxGeometry(u * 0.08, u * 0.08, u * 0.025);
+  const leftEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+  leftEye.position.set(-u * 0.1, h + u * 0.25, u * 0.215);
+  const rightEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+  rightEye.position.set(u * 0.1, h + u * 0.25, u * 0.215);
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(u * 0.7, u * 0.7),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.01;
-  group.add(shadow, body, head);
+  group.add(shadow, body, head, leftEye, rightEye);
   return group;
 }
 
@@ -106,6 +114,8 @@ export function createPlayer(world, hooks = {}) {
   const state = {
     layer: startIndex, cx: spawn.gx, cy: spawn.gy,
     grounded: true, jumping: false, walking: false, dead: false, livesLost: 0,
+    facing: { x: 0, z: -1 },
+    momentumCells: 0,
   };
   const velocity = new THREE.Vector3();
   let jumpCooldown = 0;
@@ -113,10 +123,40 @@ export function createPlayer(world, hooks = {}) {
   let walkTween = null;
   let jumpTarget = null;
   let jumpRedirectWindow = 0;
+  let movementIntent = { x: 0, z: 0 };
+  let momentumDirection = null;
 
-  const findLandingLayer = (gx, gy) => {
+  const setFacing = (dx, dz) => {
+    if (!(dx || dz)) return;
+    const length = Math.hypot(dx, dz) || 1;
+    state.facing.x = dx / length;
+    state.facing.z = dz / length;
+    group.rotation.y = Math.atan2(state.facing.x, state.facing.z);
+  };
+  setFacing(state.facing.x, state.facing.z);
+
+  const resetMomentum = () => {
+    state.momentumCells = 0;
+    momentumDirection = null;
+  };
+
+  function setMovementIntent(dx = 0, dz = 0) {
+    if (!(dx || dz)) {
+      movementIntent = { x: 0, z: 0 };
+      resetMomentum();
+      return;
+    }
+    setFacing(dx, dz);
+    const sameDirection = momentumDirection
+      && momentumDirection.x === dx && momentumDirection.z === dz;
+    if (!sameDirection) state.momentumCells = 0;
+    movementIntent = { x: dx, z: dz };
+    momentumDirection = { x: dx, z: dz };
+  }
+
+  const findLandingLayer = (gx, gy, jumpSpeed = CFG.JUMP_SPEED) => {
     if (isSolid(layers[state.layer], gx, gy)) return state.layer;
-    const maxRise = (CFG.JUMP_SPEED * CFG.JUMP_SPEED) / (2 * CFG.GRAVITY);
+    const maxRise = (jumpSpeed * jumpSpeed) / (2 * CFG.GRAVITY);
     for (let i = state.layer + 1; i < layers.length; i++) {
       if (!isSolid(layers[i], gx, gy)) continue;
       if (baseY(i) - group.position.y <= maxRise + 0.001) return i;
@@ -142,10 +182,16 @@ export function createPlayer(world, hooks = {}) {
     const wasWalking = state.walking && walkTween;
     const baseCx = wasWalking ? walkTween.fromCx : state.cx;
     const baseCy = wasWalking ? walkTween.fromCy : state.cy;
-    const jumpCells = (dx || dz) ? CFG.JUMP_CELLS : 0;
+    if (dx || dz) setMovementIntent(dx, dz);
+    const jumpMomentum = (dx || dz) ? state.momentumCells : 0;
+    const jumpCells = (dx || dz)
+      ? Math.min(
+        CFG.JUMP_MAX_CELLS,
+        CFG.JUMP_BASE_CELLS + jumpMomentum * CFG.JUMP_CELLS_PER_MOMENTUM,
+      )
+      : 0;
     const tx = baseCx + dx * jumpCells;
     const ty = baseCy + dz * jumpCells;
-    if (tx < 0 || ty < 0 || tx >= grid || ty >= grid) return;
     if (state.jumping && (dx || dz)) {
       state.jumping = false;
       state.grounded = false;
@@ -163,7 +209,8 @@ export function createPlayer(world, hooks = {}) {
     // Jump input has priority over the walk cadence cooldown.
     jumpCooldown = 0;
 
-    const landingLayer = (dx || dz) ? findLandingLayer(tx, ty) : state.layer;
+    const jumpSpeed = CFG.JUMP_SPEED + jumpMomentum * CFG.JUMP_MOMENTUM_SPEED;
+    const landingLayer = (dx || dz) ? findLandingLayer(tx, ty, jumpSpeed) : state.layer;
     state.cx = tx; state.cy = ty;
     const target = (dx || dz)
       ? cellToWorld(tx, ty)
@@ -178,15 +225,16 @@ export function createPlayer(world, hooks = {}) {
     };
     const targetY = landingLayer == null ? group.position.y : baseY(landingLayer);
     const rise = targetY - group.position.y;
-    const discriminant = CFG.JUMP_SPEED ** 2 - 2 * CFG.GRAVITY * rise;
+    const discriminant = jumpSpeed ** 2 - 2 * CFG.GRAVITY * rise;
     const flightTime = discriminant >= 0
-      ? (CFG.JUMP_SPEED + Math.sqrt(discriminant)) / CFG.GRAVITY
-      : (2 * CFG.JUMP_SPEED) / CFG.GRAVITY;
+      ? (jumpSpeed + Math.sqrt(discriminant)) / CFG.GRAVITY
+      : (2 * jumpSpeed) / CFG.GRAVITY;
     velocity.set(
       (target.x - group.position.x) / flightTime,
-      CFG.JUMP_SPEED,
+      jumpSpeed,
       (target.z - group.position.z) / flightTime,
     );
+    resetMomentum();
     state.jumping = true;
     state.grounded = false;
     // Only an in-place SPACE jump can be redirected by a direction pressed
@@ -201,6 +249,7 @@ export function createPlayer(world, hooks = {}) {
   // used by jumping, so falling remains parabolic and physically consistent.
   function move(dx, dz) {
     if (state.jumping || state.walking || jumpCooldown > 0 || state.dead) return;
+    setMovementIntent(dx, dz);
     const nx = state.cx + dx; const ny = state.cy + dz;
     if (nx < 0 || ny < 0 || nx >= grid || ny >= grid) return;
     const fromCx = state.cx; const fromCy = state.cy;
@@ -217,6 +266,8 @@ export function createPlayer(world, hooks = {}) {
         startZ: group.position.z,
         endX: target.x,
         endZ: target.z,
+        dx,
+        dz,
       };
       state.walking = true;
       state.grounded = true;
@@ -232,6 +283,7 @@ export function createPlayer(world, hooks = {}) {
     // cell is reached, collision must sample the character's actual position
     // so a lower, wider platform can catch the fall.
     jumpTarget = { gx: nx, gy: ny, x: target.x, z: target.z, directional: false };
+    resetMomentum();
     jumpRedirectWindow = 0;
     state.jumping = true;
     state.grounded = false;
@@ -245,6 +297,7 @@ export function createPlayer(world, hooks = {}) {
     velocity.set(0, 0, 0);
     jumpTarget = null;
     jumpRedirectWindow = 0;
+    resetMomentum();
     group.position.y = baseY(layerIndex);
     lastFeetY = group.position.y;
     hooks.onPlatformChanged?.(layerIndex);
@@ -264,6 +317,8 @@ export function createPlayer(world, hooks = {}) {
     walkTween = null;
     jumpTarget = null;
     jumpRedirectWindow = 0;
+    resetMomentum();
+    movementIntent = { x: 0, z: 0 };
     velocity.set(0, 0, 0);
     snap();
     hooks.onPlatformChanged?.(respawnLayer);
@@ -273,6 +328,19 @@ export function createPlayer(world, hooks = {}) {
   function loseLife(reason, fromLayer = state.layer) {
     state.livesLost += 1;
     respawn(fromLayer, reason);
+  }
+
+  const borderHalf = CFG.PLANE_W / 2 + CFG.LEVEL_BORDER_CELLS * cellW;
+  const characterHalf = charUnit * 0.25;
+  function checkLevelBorder() {
+    const outside = group.position.x < -borderHalf - characterHalf
+      || group.position.x > borderHalf + characterHalf
+      || group.position.z < -borderHalf - characterHalf
+      || group.position.z > borderHalf + characterHalf;
+    if (!outside) return false;
+    state.dead = true;
+    loseLife('level-border');
+    return true;
   }
 
   // A falling WIP crushes the player when its underside crosses the
@@ -316,6 +384,16 @@ export function createPlayer(world, hooks = {}) {
       if (checkMovingPlatformCrush(previousFeetY, group.position.y)) return;
       if (raw >= 1) {
         state.walking = false;
+        const completedSameDirection = movementIntent.x === walkTween.dx
+          && movementIntent.z === walkTween.dz;
+        if (completedSameDirection) {
+          state.momentumCells = Math.min(
+            CFG.MOMENTUM_MAX_CELLS,
+            state.momentumCells + 1,
+          );
+        } else {
+          resetMomentum();
+        }
         walkTween = null;
         hooks.onPlatformChanged?.(state.layer);
       }
@@ -331,6 +409,7 @@ export function createPlayer(world, hooks = {}) {
     lastFeetY = previousFeetY;
     velocity.y -= CFG.GRAVITY * dt;
     group.position.addScaledVector(velocity, dt);
+    if (checkLevelBorder()) return;
     if (checkMovingPlatformCrush(previousFeetY, group.position.y)) return;
     if (jumpTarget && !jumpTarget.directional) {
       const dxToTarget = jumpTarget.x - group.position.x;
@@ -411,11 +490,13 @@ export function createPlayer(world, hooks = {}) {
     grid,
     update,
     move,
+    setMovementIntent,
     jump(dx = 0, dz = 0) { jump(dx, dz); },
     atGoal: () => state.layer === layers.length - 1 && state.grounded,
     show() { group.visible = true; snap(); },
     hide() { group.visible = false; },
     worldPos() { return group.position; },
+    facing() { return { x: state.facing.x, z: state.facing.z }; },
     onLayerReachedBottom(layerIndex) {
       if (layerIndex >= layers.length - 1
         || state.layer !== layerIndex || state.jumping || state.walking || state.dead) return;
