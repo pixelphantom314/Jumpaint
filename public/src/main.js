@@ -104,7 +104,14 @@ async function boot() {
   let inkTargetLayer = null;
   let planPlayerVisible = false;
   let closeCharacterCamera = false;
-  let gameplayCameraMode = 'fixed';
+  const CAMERA_MODE_STORAGE_KEY = 'canvas-collapse.camera-mode';
+  let gameplayCameraMode = (() => {
+    try {
+      return window.localStorage.getItem(CAMERA_MODE_STORAGE_KEY) === 'free' ? 'free' : 'fixed';
+    } catch {
+      return 'fixed';
+    }
+  })();
   const redraw = { cutoff: Math.max(0, world.layers.length - 1), highlight: false };
   const redrawControls = document.getElementById('redraw-controls');
   const redrawRange = document.getElementById('redraw-layer');
@@ -133,6 +140,8 @@ async function boot() {
   const startKeysHelpOverlay = document.getElementById('start-keys-help-overlay');
   const startKeysHelpClose = document.getElementById('start-keys-help-close');
   const startKeysInkRow = document.getElementById('start-keys-ink-row');
+  const startKeysFreeCameraRow = document.getElementById('start-keys-free-camera-row');
+  const startKeysFixedCameraRow = document.getElementById('start-keys-fixed-camera-row');
   const cameraModeFreeButton = document.getElementById('camera-mode-free');
   const cameraModeFixedButton = document.getElementById('camera-mode-fixed');
   const cameraDescription = document.getElementById('camera-description');
@@ -223,9 +232,25 @@ async function boot() {
       player?.jump();
       return;
     }
+    // In fixed gameplay, WASD changes the camera's horizontal facing. Handle
+    // it before any vertical-camera shortcut so W/S can never pan the camera
+    // vertically by accident. Plan Stage stays separate: it remains the free
+    // inspection camera with its own vertical controls.
+    const fixedCameraFacingActive = CAMERA_KEYS[e.code] && (
+      (state === STATE.PLAY && gameplayCameraMode === 'fixed' && closeCharacterCamera)
+      || (state === STATE.ORBIT && planningReady && !planningActive && gameplayCameraMode === 'fixed')
+    );
+    if (fixedCameraFacingActive) {
+      e.preventDefault();
+      cameraFacing = { x: CAMERA_KEYS[e.code][0], z: CAMERA_KEYS[e.code][1] };
+      // Intro has no animation branch that follows the character, so update
+      // the fixed camera immediately instead of waiting for gameplay.
+      if (state === STATE.ORBIT) setFixedCharacterCamera();
+      return;
+    }
     const verticalKey = e.code || e.key;
     const cameraVerticalKeys = state === STATE.ORBIT
-      ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyW', 'KeyS', 'w', 's', 'KeyR', 'KeyF', 'r', 'f']
+      ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyR', 'KeyF', 'r', 'f']
       : worldInspection
         ? ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'KeyW', 'KeyS', 'w', 's']
         : characterPhysics
@@ -315,11 +340,19 @@ async function boot() {
       planningLeft = Math.max(0, planningLeft - dt);
       setTimer(planningLeft);
       if (planningLeft <= 0) {
-        closeCharacterCamera = true;
+        closeCharacterCamera = gameplayCameraMode === 'fixed';
         lockPlay();
       }
       if (closeCharacterCamera && !drawing.cameraSnapshot) updateCloseCharacterCamera();
       else rig.controls.update();
+    } else if (state === STATE.ORBIT && planningReady && !planningActive
+      && gameplayCameraMode === 'fixed' && closeCharacterCamera) {
+      // Mode Intro uses the same continuous fixed-camera behavior as
+      // gameplay: held WASD changes the facing while the camera follows the
+      // stationary spawn character every frame.
+      const cameraDirection = Object.entries(CAMERA_KEYS).find(([code]) => heldKeys.has(code))?.[1];
+      if (cameraDirection) cameraFacing = { x: cameraDirection[0], z: cameraDirection[1] };
+      if (!drawing.cameraSnapshot) updateCloseCharacterCamera();
     } else if (state === STATE.PLAY && player) {
       if (inkActive) {
         inkLeft = Math.max(0, inkLeft - dt);
@@ -360,11 +393,16 @@ async function boot() {
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
-        // Gameplay camera follows the character only in normal game mode.
-        const p = player.worldPos();
-        tmp.set(p.x, p.y, p.z);
-        rig.target.lerp(tmp, CFG.FOLLOW_LERP);
-        setThirdPersonIso(rig.cam, rig.target, player.facing());
+        // Fixed gameplay follows the character; free gameplay keeps the
+        // inspection camera under OrbitControls.
+        if (gameplayCameraMode === 'fixed') {
+          const p = player.worldPos();
+          tmp.set(p.x, p.y, p.z);
+          rig.target.lerp(tmp, CFG.FOLLOW_LERP);
+          setThirdPersonIso(rig.cam, tmp, player.facing());
+        } else {
+          rig.controls.update();
+        }
         updatePlayableVisibility();
         if (player.atGoal() && fall?.isComplete()) finishPlay();
         }
@@ -393,12 +431,32 @@ async function boot() {
       introHelpButton.setAttribute('aria-expanded', String(open));
     });
     syncCameraSetup();
+    syncCameraKeyRows();
     syncIntroModeChoice();
   }
 
   function selectGameplayCamera(mode) {
     gameplayCameraMode = mode === 'free' ? 'free' : 'fixed';
+    try {
+      window.localStorage.setItem(CAMERA_MODE_STORAGE_KEY, gameplayCameraMode);
+    } catch {
+      // Camera setup still works in private contexts where storage is blocked.
+    }
     syncCameraSetup();
+    syncCameraKeyRows();
+    if (drawing.cameraSnapshot) {
+      // Camera setup is allowed to take over even during a temporary XY draw
+      // view. Keep the draft cells, but return to the normal camera first.
+      drawing.active = false;
+      restoreDrawingView();
+      syncDrawingControls();
+    }
+    if (state === STATE.PLAY) {
+      applyGameplayCameraSetup();
+    } else if (state === STATE.ORBIT && !introTourActive) {
+      // Camera setup changes are immediate in both Intro and Plan Stage.
+      applyPlanModeIntroCamera();
+    }
   }
 
   function syncCameraSetup() {
@@ -415,6 +473,12 @@ async function boot() {
         ? 'Drag to orbit around the level and use the wheel to zoom. The full world stays visible for inspection.'
         : 'The camera stays close to the character. Press W/A/S/D to change the direction the camera faces.';
     }
+  }
+
+  function syncCameraKeyRows() {
+    const free = gameplayCameraMode === 'free';
+    if (startKeysFreeCameraRow) startKeysFreeCameraRow.hidden = !free;
+    if (startKeysFixedCameraRow) startKeysFixedCameraRow.hidden = free;
   }
 
   function setKeysHelpOpen(open) {
@@ -435,12 +499,14 @@ async function boot() {
     // Plan Mode starts its countdown only after the player presses START.
     drawing.active = false;
     syncDrawingControls();
-    closeCharacterCamera = true;
+    // Keep Plan Mode as a freely inspectable planning camera. The selected
+    // gameplay camera is applied only when the countdown finishes.
+    closeCharacterCamera = false;
+    setFreeCharacterCamera();
     planningActive = true;
     setTimer(planningLeft);
     syncStartButton();
     syncIntroModeChoice();
-    updateCloseCharacterCamera({ resetView: true });
   }
 
   function selectIntroMode(nextMode) {
@@ -455,13 +521,16 @@ async function boot() {
   function syncIntroModeChoice() {
     const visible = introTourActive && state === STATE.ORBIT;
     const startVisible = state === STATE.ORBIT && planningReady && !planningActive;
-    const controlsVisible = startVisible || state === STATE.PLAY;
+    const planStageActive = state === STATE.ORBIT && planningReady && planningActive;
+    const controlsVisible = startVisible || planStageActive || state === STATE.PLAY;
     const hideActivePlanHint = state === STATE.ORBIT && planningReady && planningActive && !liveDraw;
+    const hidePlanModeHint = state === STATE.PLAY && drawPhysicsTest;
+    const hideLiveDrawHint = state === STATE.PLAY && liveDraw;
     const hint = document.getElementById('hint');
     if (introModeChoice) introModeChoice.hidden = !visible;
     if (startModeActions) startModeActions.hidden = !controlsVisible;
     if (startModeButton) startModeButton.hidden = !startVisible;
-    if (hint) hint.hidden = visible || startVisible || hideActivePlanHint;
+    if (hint) hint.hidden = visible || startVisible || hideActivePlanHint || hidePlanModeHint || hideLiveDrawHint;
     if (!visible && introModeHelp && introHelpButton) {
       introModeHelp.hidden = true;
       introHelpButton.setAttribute('aria-expanded', 'false');
@@ -471,8 +540,9 @@ async function boot() {
   function syncStartButton() {
     if (!startModeButton) return;
     const visible = state === STATE.ORBIT && planningReady && !planningActive;
-    if (startModeActions) startModeActions.hidden = !visible;
-    startModeButton.hidden = false;
+    const planStageActive = state === STATE.ORBIT && planningReady && planningActive;
+    if (startModeActions) startModeActions.hidden = !(visible || planStageActive || state === STATE.PLAY);
+    startModeButton.hidden = !visible;
     if (startKeysInkRow) startKeysInkRow.hidden = !liveDraw;
     if (!visible) setKeysHelpOpen(false);
   }
@@ -489,7 +559,15 @@ async function boot() {
     if (worldInspection) player.hide();
     else player.show();
     world.ground.visible = true;
-    enableInspectionCamera();
+    if (planningActive) {
+      // An active Plan Stage always uses the free inspection camera.
+      closeCharacterCamera = false;
+      setFreeCharacterCamera();
+    } else {
+      // The initial Free Orbit intro stays framed on the full world. A later
+      // setup change intentionally recenters on the character.
+      applyPlanModeIntroCamera({ focusCharacter: false });
+    }
     setState(STATE.ORBIT);
     setTimer(planningActive ? planningLeft : 0);
     syncStartButton();
@@ -526,10 +604,9 @@ async function boot() {
         applyFrustum(rig.cam, renderer, rig.viewSize);
         setThirdPersonIso(rig.cam, rig.target, cameraFacing);
       } else if (drawPhysicsTest || liveDraw) {
-        // DRAW TEST and LIVE DRAW use the real physics scene with a manually orbitable
-        // full-level camera, so the report, player, and WIPs remain visible.
-        frameStack(rig, renderer, islandBox);
-        enableInspectionCamera();
+        // DRAW TEST and LIVE DRAW begin gameplay in a close character view.
+        // Free setup remains orbitable; fixed setup uses the branch above.
+        setFreeCharacterCamera();
       } else {
         // Re-enter inspection from a deterministic full-level view, even if
         // the previous session left the camera in close gameplay mode.
@@ -543,12 +620,12 @@ async function boot() {
     }
     player.show();
     world.ground.visible = false;
-    const p = player.worldPos();
-    rig.target.set(p.x, p.y, p.z);
-    rig.cam.zoom = 1;
-    rig.viewSize = CFG.PLAY_VIEW;
-    applyFrustum(rig.cam, renderer, rig.viewSize);
-    setThirdPersonIso(rig.cam, rig.target);
+    if (gameplayCameraMode === 'fixed') {
+      setFixedCharacterCamera({ resetView: true });
+    } else {
+      frameStack(rig, renderer, islandBox);
+      enableInspectionCamera();
+    }
     updatePlayableVisibility();
     fall?.start();
     setState(STATE.PLAY);
@@ -560,7 +637,6 @@ async function boot() {
     planningLeft = CFG.PLAN_TIME;
     closeCharacterCamera = false;
     planPlayerVisible = false;
-    enableInspectionCamera();
     player.hide();
     world.ground.visible = true;
     world.layers.forEach((o) => {
@@ -568,6 +644,7 @@ async function boot() {
     });
     resetThirdPersonCamera(rig.cam);
     frameStack(rig, renderer, islandBox); // re-center only when explicitly reopening the plan view
+    enableInspectionCamera();
     setTimer(planningLeft);
     setState(STATE.ORBIT);
   }
@@ -771,6 +848,61 @@ async function boot() {
     rig.controls.update();
   }
 
+  function setFixedCharacterCamera({ resetView = false } = {}) {
+    if (!player) return;
+    rig.controls.enabled = false;
+    if (resetView) {
+      resetThirdPersonCamera(rig.cam);
+      rig.cam.zoom = 1;
+      rig.viewSize = CFG.PLAY_VIEW;
+      applyFrustum(rig.cam, renderer, rig.viewSize);
+    }
+    const p = player.worldPos();
+    rig.target.set(p.x, p.y, p.z);
+    rig.controls.target.copy(rig.target);
+    setThirdPersonIso(rig.cam, rig.target, cameraFacing);
+  }
+
+  function applyPlanModeIntroCamera({ focusCharacter = true } = {}) {
+    if (gameplayCameraMode === 'fixed') {
+      closeCharacterCamera = true;
+      setFixedCharacterCamera({ resetView: true });
+    } else {
+      closeCharacterCamera = false;
+      if (focusCharacter) setFreeCharacterCamera();
+      else {
+        frameStack(rig, renderer, islandBox);
+        enableInspectionCamera();
+      }
+    }
+  }
+
+  function applyGameplayCameraSetup() {
+    if (gameplayCameraMode === 'fixed') {
+      closeCharacterCamera = true;
+      setFixedCharacterCamera({ resetView: true });
+    } else {
+      closeCharacterCamera = false;
+      setFreeCharacterCamera();
+    }
+  }
+
+  function setFreeCharacterCamera({ resetView = true } = {}) {
+    if (!player) return;
+    rig.controls.enabled = true;
+    if (resetView) {
+      resetThirdPersonCamera(rig.cam);
+      rig.cam.zoom = 1;
+      rig.viewSize = CFG.PLAY_VIEW;
+      applyFrustum(rig.cam, renderer, rig.viewSize);
+    }
+    const p = player.worldPos();
+    rig.target.set(p.x, p.y, p.z);
+    rig.controls.target.copy(rig.target);
+    setThirdPersonIso(rig.cam, rig.target, cameraFacing);
+    enableInspectionCamera();
+  }
+
   function updateCloseCharacterCamera({ resetView = false } = {}) {
     if (!player) return;
     rig.controls.enabled = false;
@@ -875,8 +1007,8 @@ async function boot() {
     if (state === STATE.ORBIT && planningReady) {
       const hint = document.getElementById('hint');
       if (hint) hint.textContent = drawing.active
-        ? 'PLAN · XY PAINT · wheel/middle drag to zoom · SAVE platform'
-        : 'PLAN · redraw layer + HL · DRAW to paint cells · orbit/inspect · SAVE platform';
+        ? 'PLAN · XY PAINT · SAVE platform'
+        : 'PLAN · redraw layer + HL · DRAW to paint cells · SAVE platform';
     }
     if (inkActive) {
       const hint = document.getElementById('hint');
