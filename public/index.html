@@ -44,13 +44,142 @@
       background: rgba(7,62,177,0.35); border: 1px solid rgba(253,224,71,0.35);
       white-space: nowrap;
     }
+    #hint:empty { display: none; }
+    #hint[hidden], #intro-mode-choice[hidden], #intro-mode-help[hidden] { display: none; }
+    #intro-mode-choice {
+      position: absolute; top: 112px; left: 22px;
+      display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px;
+      pointer-events: auto; z-index: 4;
+    }
+    #intro-mode-choice .mode-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    #intro-mode-choice button {
+      width: 180px; min-height: 38px; padding: 8px 14px; border: 1px solid rgba(253,224,71,0.42);
+      border-radius: 8px; background: rgba(7,62,177,0.62); color: var(--bp-fg);
+      font: 500 12px var(--bp-mono); cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    #intro-mode-choice button:hover,
+    #intro-mode-choice button:focus-visible {
+      color: var(--bp-accent); background: rgba(7,62,177,0.9); border-color: var(--bp-accent);
+      outline: none;
+    }
+    #intro-mode-choice #intro-mode-help-button {
+      width: 38px; padding: 8px 0; border-color: rgba(255,255,255,0.28);
+      background: rgba(16,24,36,0.94); font-family: var(--bp-nav); font-size: 16px;
+    }
+    #intro-mode-help {
+      position: absolute; top: calc(100% + 10px); left: 0; transform: none;
+      width: min(390px, calc(100vw - 32px)); padding: 12px 24px; border-radius: 8px;
+      background: rgba(0,0,0,0.55); color: var(--bp-fg); box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+      font: 11px/1.5 var(--bp-mono); text-align: left;
+    }
+    #intro-mode-help::after {
+      content: ''; position: absolute; left: 19px; top: -8px;
+      border: 8px solid transparent; border-top: 0; border-bottom-color: rgba(0,0,0,0.55);
+    }
+    #intro-mode-help strong { color: var(--bp-accent); font-weight: 500; }
+    #start-actions {
+      position: absolute; top: 112px; left: 22px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+      pointer-events: auto; z-index: 4;
+    }
+    #start-actions[hidden] { display: none; }
+    #start-mode {
+      min-height: 42px; padding: 9px 26px; border: 1px solid rgba(253,224,71,0.55);
+      border-radius: 8px; background: rgba(7,62,177,0.62); color: var(--bp-fg);
+      font: 500 14px var(--bp-mono); letter-spacing: 0.5px; cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    #start-mode:hover, #start-mode:focus-visible {
+      color: var(--bp-accent); background: rgba(7,62,177,0.9); border-color: var(--bp-accent);
+      outline: none;
+    }
+    #start-keys-help-button {
+      width: 42px; height: 42px; padding: 12px; border: 1px solid rgba(255,255,255,0.28);
+      border-radius: 8px; background: rgba(16,24,36,0.94); cursor: pointer;
+    }
+    #start-keys-help-button:hover, #start-keys-help-button:focus-visible {
+      border-color: var(--bp-accent); outline: none;
+    }
+    #start-keys-help-overlay {
+      position: fixed; inset: 0; display: grid; place-items: center; padding: 24px;
+      background: rgba(0,0,0,0.55); pointer-events: auto; z-index: 20;
+    }
+    #start-keys-help-overlay[hidden] { display: none; }
+    #start-keys-help-dialog {
+      position: relative; width: min(720px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 48px));
+      overflow: auto; padding: 24px; border-radius: 8px; background: rgba(0,0,0,0.55);
+      color: rgba(255,255,255,0.86); box-shadow: 0 12px 36px rgba(0,0,0,0.45);
+      font: 12px/1.5 var(--bp-mono);
+    }
+    #start-keys-help-dialog h2 {
+      margin: 0 0 18px; color: var(--bp-fg); font: 500 18px var(--bp-mono);
+      letter-spacing: 1px;
+    }
+    #start-keys-help-dialog .help-section { border-top: 1px solid rgba(148,163,184,0.32); }
+    #start-keys-help-dialog .help-section:last-child { border-bottom: 0; }
+    #start-keys-help-dialog .help-section > summary {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 12px 0; color: var(--bp-accent); font-size: 11px; letter-spacing: 1px;
+      cursor: pointer; list-style: none; user-select: none;
+    }
+    #start-keys-help-dialog .help-section > summary::-webkit-details-marker { display: none; }
+    #start-keys-help-dialog .help-section > summary::after {
+      content: '+'; color: rgba(255,255,255,0.62); font-size: 15px; line-height: 1;
+    }
+    #start-keys-help-dialog .help-section[open] > summary::after { content: '−'; color: var(--bp-accent); }
+    #start-keys-help-dialog .help-section > summary:focus-visible { outline: 1px solid var(--bp-accent); outline-offset: 4px; }
+    #start-keys-help-dialog .tutorial-copy {
+      padding: 0 0 14px; color: rgba(255,255,255,0.68); line-height: 1.6;
+    }
+    #start-keys-help-dialog .camera-setup {
+      display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: 16px;
+      padding: 10px 0 14px; border-bottom: 1px solid rgba(148,163,184,0.32);
+    }
+    #start-keys-help-dialog .camera-setup-label { color: rgba(255,255,255,0.68); }
+    #start-keys-help-dialog .camera-description {
+      grid-column: 1 / -1; padding: 0 0 4px; color: rgba(255,255,255,0.68);
+      font-size: 11px; line-height: 1.5;
+    }
+    #start-keys-help-dialog .camera-options { display: flex; flex-wrap: wrap; gap: 8px; }
+    #start-keys-help-dialog .camera-options button {
+      min-height: 34px; padding: 7px 10px; border: 1px solid rgba(255,255,255,0.3);
+      border-radius: 8px; background: rgba(30,39,53,0.62); color: rgba(255,255,255,0.78);
+      font: 11px var(--bp-mono); cursor: pointer;
+    }
+    #start-keys-help-dialog .camera-options button:hover,
+    #start-keys-help-dialog .camera-options button:focus-visible,
+    #start-keys-help-dialog .camera-options button.active {
+      border-color: var(--bp-accent); color: var(--bp-accent); outline: none;
+      background: rgba(7,62,177,0.55);
+    }
+    #start-keys-help-dialog .keys-help-row {
+      display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; gap: 20px;
+      min-height: 52px; border-bottom: 1px solid rgba(148,163,184,0.32);
+    }
+    #start-keys-help-dialog .keys-help-row:last-child { border-bottom: 0; }
+    #start-keys-help-dialog .keys-help-label { color: rgba(255,255,255,0.68); }
+    #start-keys-help-dialog .keys-help-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    #start-keys-help-dialog kbd {
+      min-width: 34px; padding: 5px 9px; border: 2px solid rgba(255,255,255,0.48);
+      border-radius: 8px; color: var(--bp-fg); background: rgba(30,39,53,0.72);
+      font: 700 12px var(--bp-mono); text-align: center; box-shadow: 0 2px 0 rgba(255,255,255,0.16);
+    }
+    #start-keys-help-dialog .keys-help-plus,
+    #start-keys-help-dialog .keys-help-or { color: rgba(255,255,255,0.45); }
+    #start-keys-help-close {
+      position: absolute; top: 14px; right: 14px; width: 32px; height: 32px;
+      border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,0.68);
+      font: 20px/1 var(--bp-mono); cursor: pointer;
+    }
+    #start-keys-help-close:hover, #start-keys-help-close:focus-visible { color: var(--bp-accent); outline: none; }
     #timer {
       position: absolute; top: 78px; left: 22px;
       font-size: 11px; color: var(--bp-accent); letter-spacing: 1px;
       transition: opacity 160ms ease;
     }
     #redraw-controls {
-      position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%);
+      position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%);
       display: flex; align-items: center; gap: 9px; padding: 0;
       border: 0; border-radius: 0; background: transparent;
       color: rgba(255,255,255,0.72); font-size: 10px; pointer-events: auto; opacity: 0.9;
@@ -90,16 +219,6 @@
     .tool-image { display: block; width: 16px; height: 16px; object-fit: contain; margin: auto; }
     .pixel-drop { display: block; width: 8px; height: 14px; color: rgba(255,255,255,0.66); }
     #draw-count { display: flex; align-items: center; justify-content: center; gap: 7px; color: rgba(255,255,255,0.68); line-height: 1.35; font-family: var(--bp-tool); font-size: 16px; }
-    #mode-menu {
-      position: absolute; top: 82px; right: 22px; display: flex; gap: 14px;
-      pointer-events: auto;
-    }
-    #mode-menu a {
-      color: rgba(255,255,255,0.72); text-decoration: none; font-family: var(--bp-nav); font-size: 11px;
-      padding: 3px 0; border: 0; border-radius: 0; background: transparent;
-      transition: color 140ms ease, opacity 140ms ease;
-    }
-    #mode-menu a:hover { color: var(--bp-accent); background: transparent; opacity: 1; }
     #solvability-report {
       position: absolute; top: 112px; left: 22px; width: min(410px, calc(100vw - 44px));
       padding: 10px 12px; border: 1px solid rgba(253,224,71,0.45);
@@ -288,14 +407,65 @@
       </div>
       <span id="draw-count" aria-label="Pixels remaining"><svg class="pixel-drop" viewBox="0 0 8 14" aria-hidden="true" focusable="false"><path d="M4.06504 0.560059C0.509158 5.08728 -0.137833 7.97748 0.0220278 9.68165C0.166189 11.8482 1.89009 13.5601 4.00164 13.5601C6.15274 13.5601 7.90184 11.7827 7.98698 9.5576C8.26278 5.80656 4.06504 0.560059 4.06504 0.560059ZM2.77498 11.5067C2.77498 11.5067 1.85809 11.9377 1.27751 10.661C1.27751 10.661 0.192455 9.27275 2.07214 5.73027C2.07214 5.73027 1.18573 8.37945 2.98904 10.6131C2.98904 10.6131 3.30981 11.2195 2.77498 11.5067Z" fill="currentColor"></path></svg><span id="draw-remaining">200</span></span>
     </aside>
-    <nav id="mode-menu" aria-label="Game modes">
-      <a href="?day=1086_review53&amp;mode=world">WORLD</a>
-      <a href="?day=1086_review53&amp;mode=character">CHARACTER</a>
-      <a href="?day=1086_review53&amp;mode=drawtest">DRAW TEST</a>
-      <a href="?day=1086_review53&amp;mode=livedraw">LIVE DRAW</a>
-    </nav>
     <div id="solvability-report" hidden></div>
-    <div id="hint">Drag to orbit · SPACE to lock isometric</div>
+    <div id="intro-mode-choice" hidden aria-label="Choose game mode">
+      <div id="intro-mode-help" hidden role="dialog" aria-label="Game mode information">
+        <strong>PLAN MODE</strong> lets you inspect the redraw and draw platforms before the collapse begins.<br />
+        <strong>LIVE DRAW MODE</strong> uses the Live Draw flow, where Emergency Ink lets you draw a platform during gameplay.
+      </div>
+      <div class="mode-actions">
+        <button id="intro-plan-mode" type="button">PLAN MODE</button>
+        <button id="intro-live-draw-mode" type="button">LIVE DRAW MODE</button>
+        <button id="intro-mode-help-button" type="button" aria-label="Explain game modes" aria-expanded="false"><img class="tool-image" src="./assets/icon-question.svg" alt="" /></button>
+      </div>
+    </div>
+    <div id="start-actions" hidden>
+      <button id="start-mode" type="button">START</button>
+      <button id="start-keys-help-button" type="button" aria-label="Show keyboard controls" aria-expanded="false">
+        <img class="tool-image" src="./assets/icon-question.svg" alt="" />
+      </button>
+    </div>
+    <div id="start-keys-help-overlay" hidden>
+      <section id="start-keys-help-dialog" role="dialog" aria-modal="true" aria-labelledby="start-keys-help-title">
+        <button id="start-keys-help-close" type="button" aria-label="Close keyboard controls">×</button>
+        <h2 id="start-keys-help-title">CONTROLS</h2>
+        <details class="help-section">
+          <summary>TUTORIAL</summary>
+          <div class="tutorial-copy">Tutorial content will be added here later.</div>
+        </details>
+        <details class="help-section" open>
+          <summary>SET UP</summary>
+          <div class="camera-setup">
+            <span class="camera-setup-label">Camera</span>
+            <div class="camera-options" role="group" aria-label="Camera setup">
+              <button id="camera-mode-free" type="button" data-camera-mode="free" aria-pressed="false">FREE ORBIT + ZOOM</button>
+              <button id="camera-mode-fixed" type="button" data-camera-mode="fixed" aria-pressed="true">FIXED · WASD</button>
+            </div>
+            <div id="camera-description" class="camera-description" aria-live="polite"></div>
+          </div>
+        </details>
+        <details class="help-section">
+          <summary>KEYS</summary>
+          <div class="keys-help-row">
+            <span class="keys-help-label">Move / walk</span>
+            <span class="keys-help-keys"><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd></span>
+          </div>
+          <div class="keys-help-row">
+            <span class="keys-help-label">Jump</span>
+            <span class="keys-help-keys"><kbd>SPACE</kbd></span>
+          </div>
+          <div id="start-keys-ink-row" class="keys-help-row">
+            <span class="keys-help-label">Emergency Ink</span>
+            <span class="keys-help-keys"><kbd>I</kbd></span>
+          </div>
+          <div class="keys-help-row">
+            <span class="keys-help-label">Return to plan view</span>
+            <span class="keys-help-keys"><kbd>O</kbd></span>
+          </div>
+        </details>
+      </section>
+    </div>
+    <div id="hint"></div>
     <div class="badge">BasePaint · Year 4 · CC0</div>
   </div>
 
@@ -309,7 +479,7 @@
   </div>
 
   <script type="module">
-    import './src/main.js?v=paint-1';
+    import './src/main.js?v=paint-2';
     // Surface a boot failure instead of a blank screen.
     window.addEventListener('error', (e) => {
       if (String(e.message).match(/import|module|three/i)) {

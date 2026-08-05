@@ -26,6 +26,7 @@ async function boot() {
   const params = new URLSearchParams(window.location.search);
   const requestedDayParam = params.get('day');
   const introTourRequested = params.get('intro') === '1';
+  const autoStartPlanning = params.get('start') === 'planning';
   const lobby = document.getElementById('lobby');
   const gameCanvas = document.getElementById('game');
   const hud = document.getElementById('hud');
@@ -40,7 +41,7 @@ async function boot() {
   if (hud) hud.hidden = false;
   const requestedMode = params.get('mode');
   const normalizedMode = requestedMode === 'live-draw' ? 'livedraw' : requestedMode;
-  const mode = ['world', 'character', 'drawtest', 'livedraw'].includes(normalizedMode) ? normalizedMode : 'drawtest';
+  const mode = ['drawtest', 'livedraw'].includes(normalizedMode) ? normalizedMode : 'drawtest';
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
   const drawPhysicsTest = mode === 'drawtest';
@@ -96,11 +97,14 @@ async function boot() {
   // --- character (only when we have real masks) ---
   let planningLeft = 0;
   let planningActive = false;
+  let planningReady = false;
   let inkActive = false;
   let inkLeft = 0;
   let inkCharges = liveDraw ? CFG.LIVE_DRAW_CHARGES : 0;
   let inkTargetLayer = null;
   let planPlayerVisible = false;
+  let closeCharacterCamera = false;
+  let gameplayCameraMode = 'fixed';
   const redraw = { cutoff: Math.max(0, world.layers.length - 1), highlight: false };
   const redrawControls = document.getElementById('redraw-controls');
   const redrawRange = document.getElementById('redraw-layer');
@@ -118,6 +122,20 @@ async function boot() {
   const drawDumpButton = document.getElementById('draw-dump');
   const drawSaveButton = document.getElementById('draw-save');
   const drawRemaining = document.getElementById('draw-remaining');
+  const introModeChoice = document.getElementById('intro-mode-choice');
+  const introModeHelp = document.getElementById('intro-mode-help');
+  const introPlanButton = document.getElementById('intro-plan-mode');
+  const introLiveDrawButton = document.getElementById('intro-live-draw-mode');
+  const introHelpButton = document.getElementById('intro-mode-help-button');
+  const startModeActions = document.getElementById('start-actions');
+  const startModeButton = document.getElementById('start-mode');
+  const startKeysHelpButton = document.getElementById('start-keys-help-button');
+  const startKeysHelpOverlay = document.getElementById('start-keys-help-overlay');
+  const startKeysHelpClose = document.getElementById('start-keys-help-close');
+  const startKeysInkRow = document.getElementById('start-keys-ink-row');
+  const cameraModeFreeButton = document.getElementById('camera-mode-free');
+  const cameraModeFixedButton = document.getElementById('camera-mode-fixed');
+  const cameraDescription = document.getElementById('camera-description');
   const DRAW_DEFAULT_COLORS = ['#fde047', '#073eb1', '#69b6a4', '#e42133'];
   const drawing = {
     active: false,
@@ -185,9 +203,14 @@ async function boot() {
   const heldKeys = new Set();
   window.addEventListener('keydown', (e) => {
     heldKeys.add(e.code);
+    if (startKeysHelpOverlay && !startKeysHelpOverlay.hidden) {
+      e.preventDefault();
+      if (e.code === 'Escape') setKeysHelpOpen(false);
+      return;
+    }
     if (state === STATE.ORBIT && introTourActive) {
       e.preventDefault();
-      if (e.code === 'Enter') startPlanning();
+      if (e.code === 'Enter') selectIntroMode('drawtest');
       return;
     }
     // In the character sandbox, SPACE is also a quick test entry: it ends
@@ -195,6 +218,7 @@ async function boot() {
     // tested without waiting for the 30-second inspection timer.
     if (state === STATE.ORBIT && planningActive && characterPhysics && e.code === 'Space') {
       e.preventDefault();
+      closeCharacterCamera = gameplayCameraMode === 'fixed';
       lockPlay();
       player?.jump();
       return;
@@ -270,6 +294,8 @@ async function boot() {
     updateRedrawView();
   });
   setupDrawingTools();
+  setupIntroModeChoice();
+  if (!introTourActive && autoStartPlanning) startPlanning({ deferStart: true });
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -288,8 +314,12 @@ async function boot() {
     } else if (state === STATE.ORBIT && planningActive) {
       planningLeft = Math.max(0, planningLeft - dt);
       setTimer(planningLeft);
-      if (planningLeft <= 0) lockPlay();
-      rig.controls.update();
+      if (planningLeft <= 0) {
+        closeCharacterCamera = true;
+        lockPlay();
+      }
+      if (closeCharacterCamera && !drawing.cameraSnapshot) updateCloseCharacterCamera();
+      else rig.controls.update();
     } else if (state === STATE.PLAY && player) {
       if (inkActive) {
         inkLeft = Math.max(0, inkLeft - dt);
@@ -309,7 +339,7 @@ async function boot() {
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
-        if (characterInspection) {
+        if (characterInspection || closeCharacterCamera) {
           const cameraDirection = Object.entries(CAMERA_KEYS).find(([code]) => heldKeys.has(code))?.[1];
           if (cameraDirection) cameraFacing = { x: cameraDirection[0], z: cameraDirection[1] };
           const p = player.worldPos();
@@ -345,23 +375,130 @@ async function boot() {
     renderer.render(scene, rig.cam);
   });
 
-  function startPlanning() {
+  function setupIntroModeChoice() {
+    introPlanButton?.addEventListener('click', () => selectIntroMode('drawtest'));
+    introLiveDrawButton?.addEventListener('click', () => selectIntroMode('livedraw'));
+    startModeButton?.addEventListener('click', startSelectedMode);
+    startKeysHelpButton?.addEventListener('click', () => setKeysHelpOpen(true));
+    cameraModeFreeButton?.addEventListener('click', () => selectGameplayCamera('free'));
+    cameraModeFixedButton?.addEventListener('click', () => selectGameplayCamera('fixed'));
+    startKeysHelpClose?.addEventListener('click', () => setKeysHelpOpen(false));
+    startKeysHelpOverlay?.addEventListener('click', (e) => {
+      if (e.target === startKeysHelpOverlay) setKeysHelpOpen(false);
+    });
+    introHelpButton?.addEventListener('click', () => {
+      if (!introModeHelp || !introHelpButton) return;
+      const open = introModeHelp.hidden;
+      introModeHelp.hidden = !open;
+      introHelpButton.setAttribute('aria-expanded', String(open));
+    });
+    syncCameraSetup();
+    syncIntroModeChoice();
+  }
+
+  function selectGameplayCamera(mode) {
+    gameplayCameraMode = mode === 'free' ? 'free' : 'fixed';
+    syncCameraSetup();
+  }
+
+  function syncCameraSetup() {
+    const buttons = [cameraModeFreeButton, cameraModeFixedButton];
+    const free = gameplayCameraMode === 'free';
+    buttons.forEach((button) => {
+      if (!button) return;
+      const selected = button.dataset.cameraMode === gameplayCameraMode;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    if (cameraDescription) {
+      cameraDescription.textContent = free
+        ? 'Drag to orbit around the level and use the wheel to zoom. The full world stays visible for inspection.'
+        : 'The camera stays close to the character. Press W/A/S/D to change the direction the camera faces.';
+    }
+  }
+
+  function setKeysHelpOpen(open) {
+    if (!startKeysHelpOverlay || !startKeysHelpButton) return;
+    startKeysHelpOverlay.hidden = !open;
+    startKeysHelpButton.setAttribute('aria-expanded', String(open));
+  }
+
+  function startSelectedMode() {
+    if (state !== STATE.ORBIT || !planningReady || planningActive) return;
+    if (liveDraw) {
+      // Live Draw has no pre-collapse countdown: START begins the fall and
+      // immediately gives the player the close character camera.
+      closeCharacterCamera = gameplayCameraMode === 'fixed';
+      lockPlay();
+      return;
+    }
+    // Plan Mode starts its countdown only after the player presses START.
+    drawing.active = false;
+    syncDrawingControls();
+    closeCharacterCamera = true;
+    planningActive = true;
+    setTimer(planningLeft);
+    syncStartButton();
+    syncIntroModeChoice();
+    updateCloseCharacterCamera({ resetView: true });
+  }
+
+  function selectIntroMode(nextMode) {
+    if (!introTourActive) return;
+    const next = new URL(window.location.href);
+    next.searchParams.set('mode', nextMode);
+    next.searchParams.delete('intro');
+    next.searchParams.set('start', 'planning');
+    window.location.assign(next.toString());
+  }
+
+  function syncIntroModeChoice() {
+    const visible = introTourActive && state === STATE.ORBIT;
+    const startVisible = state === STATE.ORBIT && planningReady && !planningActive;
+    const controlsVisible = startVisible || state === STATE.PLAY;
+    const hideActivePlanHint = state === STATE.ORBIT && planningReady && planningActive && !liveDraw;
+    const hint = document.getElementById('hint');
+    if (introModeChoice) introModeChoice.hidden = !visible;
+    if (startModeActions) startModeActions.hidden = !controlsVisible;
+    if (startModeButton) startModeButton.hidden = !startVisible;
+    if (hint) hint.hidden = visible || startVisible || hideActivePlanHint;
+    if (!visible && introModeHelp && introHelpButton) {
+      introModeHelp.hidden = true;
+      introHelpButton.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function syncStartButton() {
+    if (!startModeButton) return;
+    const visible = state === STATE.ORBIT && planningReady && !planningActive;
+    if (startModeActions) startModeActions.hidden = !visible;
+    startModeButton.hidden = false;
+    if (startKeysInkRow) startKeysInkRow.hidden = !liveDraw;
+    if (!visible) setKeysHelpOpen(false);
+  }
+
+  function startPlanning({ deferStart = false } = {}) {
     const wasIntroTour = introTourActive;
     stopIntroTour();
     if (wasIntroTour) setFlatOverview();
-    planningActive = true;
+    planningReady = true;
+    planningActive = !deferStart;
     planningLeft = CFG.PLAN_TIME;
+    closeCharacterCamera = false;
     planPlayerVisible = !worldInspection;
     if (worldInspection) player.hide();
     else player.show();
     world.ground.visible = true;
     enableInspectionCamera();
     setState(STATE.ORBIT);
-    setTimer(planningLeft);
+    setTimer(planningActive ? planningLeft : 0);
+    syncStartButton();
+    syncIntroModeChoice();
   }
 
   function lockPlay() {
     planningActive = false;
+    planningReady = false;
     planPlayerVisible = false;
     rig.controls.enabled = false;
     setTimer(0);
@@ -372,15 +509,15 @@ async function boot() {
       // the collapse transition from making the player appear to disappear.
       if (characterInspection || drawPhysicsTest || liveDraw) player.show();
       else player.hide();
-      if (characterInspection) rig.controls.enabled = false;
+      if (characterInspection || closeCharacterCamera) rig.controls.enabled = false;
       else enableInspectionCamera();
       world.ground.visible = true;
       world.layers.forEach((o) => {
         [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = !o.hideAtBottom; });
       });
-      if (characterInspection) {
-        // Character physics modes exercise the real close camera. Press O to
-        // return to the orbit/planning view when the whole stack needs inspection.
+      if (characterInspection || closeCharacterCamera) {
+        // Character physics and selected play modes use the close camera.
+        // Press O to return to the orbit/planning view when needed.
         resetThirdPersonCamera(rig.cam);
         const p = player.worldPos();
         rig.target.set(p.x, p.y, p.z);
@@ -418,8 +555,10 @@ async function boot() {
   }
 
   function toOrbit() {
+    planningReady = true;
     planningActive = true;
     planningLeft = CFG.PLAN_TIME;
+    closeCharacterCamera = false;
     planPlayerVisible = false;
     enableInspectionCamera();
     player.hide();
@@ -632,6 +771,21 @@ async function boot() {
     rig.controls.update();
   }
 
+  function updateCloseCharacterCamera({ resetView = false } = {}) {
+    if (!player) return;
+    rig.controls.enabled = false;
+    if (resetView) {
+      resetThirdPersonCamera(rig.cam);
+      rig.cam.zoom = 1;
+      rig.viewSize = CFG.PLAY_VIEW;
+      applyFrustum(rig.cam, renderer, rig.viewSize);
+    }
+    const p = player.worldPos();
+    tmp.set(p.x, p.y, p.z);
+    rig.target.lerp(tmp, CFG.FOLLOW_LERP);
+    setThirdPersonIso(rig.cam, tmp, cameraFacing);
+  }
+
   function setRedrawMaterial(part, dimmed) {
     if (!part?.material) return;
     const materials = Array.isArray(part.material) ? part.material : [part.material];
@@ -668,8 +822,8 @@ async function boot() {
     });
     // A plan cutoff may hide layer 0, so do not leave the character floating
     // in the inspection view. Gameplay restores it when the plan is locked.
-    if (active && (planningActive || inkActive) && player) {
-      if (planningActive) {
+    if (active && (planningReady || inkActive) && player) {
+      if (planningReady) {
         if (!planPlayerVisible || redraw.cutoff < player.state.layer) player.hide();
         else player.show();
       } else if (redraw.cutoff < player.state.layer) {
@@ -679,7 +833,7 @@ async function boot() {
       }
     }
     if (drawing.preview) {
-      const previewVisible = active && (planningActive || inkActive) && drawing.cells.size > 0;
+      const previewVisible = active && (planningReady || inkActive) && drawing.cells.size > 0;
       [drawing.preview.mesh, drawing.preview.tileMesh, drawing.preview.side, drawing.preview.bottom]
         .forEach((part) => { if (part) part.visible = previewVisible; });
     }
@@ -691,7 +845,7 @@ async function boot() {
   }
 
   function drawingIsAvailable() {
-    const planning = state === STATE.ORBIT && planningActive;
+    const planning = state === STATE.ORBIT && planningReady;
     const emergency = liveDraw && state === STATE.PLAY && inkActive;
     return !!day && (planning || emergency) && !worldInspection && !characterInspection;
   }
@@ -718,7 +872,7 @@ async function boot() {
     if (drawUndoButton) drawUndoButton.disabled = drawing.historyIndex < 0;
     if (drawRedoButton) drawRedoButton.disabled = drawing.historyIndex >= drawing.history.length - 1;
     if (drawRemaining) drawRemaining.textContent = String(Math.max(0, drawingLimit() - drawing.cells.size));
-    if (state === STATE.ORBIT && planningActive) {
+    if (state === STATE.ORBIT && planningReady) {
       const hint = document.getElementById('hint');
       if (hint) hint.textContent = drawing.active
         ? 'PLAN · XY PAINT · wheel/middle drag to zoom · SAVE platform'
@@ -1151,8 +1305,8 @@ async function boot() {
     if (!hint) return;
     hint.textContent =
       s === STATE.ORBIT ? (introTourActive
-        ? 'INTRO · watch the level rotate and zoom · ENTER to begin planning'
-        : planningActive
+        ? 'CHOOSE A MODE'
+        : planningReady
         ? (drawing.active
           ? 'PLAN · XY PAINT · wheel/middle drag to zoom · SAVE platform'
           : 'PLAN · redraw layer + HL · DRAW to paint cells · orbit/inspect · SAVE platform')
@@ -1168,6 +1322,7 @@ async function boot() {
             : 'GAMEPLAY · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
     updateRedrawView();
+    syncIntroModeChoice();
   }
 
   function setTimer(seconds) {
@@ -1221,4 +1376,3 @@ function setDayLabel(text) {
   const el = document.getElementById('day-label');
   if (el) el.textContent = text;
 }
-

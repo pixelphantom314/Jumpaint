@@ -38,14 +38,14 @@ export const CFG = {
   CHARACTER_PHYSICS_INSPECTION: false,
 
   // --- movement / physics ---
-  PLAN_TIME: 60,
+  PLAN_TIME: 180,
   // Temporary planning-stage paint budget. Keep this as one dial until the
   // BasePaint-style quota rules are finalized.
   PLAN_DRAW_CELL_LIMIT: 200,
   PLAN_DRAW_BRUSH_MAX: 8,
   LIVE_DRAW_TIME: 45,         // seconds available for one emergency ink pause.
   LIVE_DRAW_CELL_LIMIT: 200,   // smaller mid-game charge than the planning budget.
-  LIVE_DRAW_CHARGES: 5,       // one emergency platform per run for the experiment.
+  LIVE_DRAW_CHARGES: 10,       // one emergency platform per run for the experiment.
   MOVE_SPEED: 5.2,
   JUMP_SPEED: 7.2,
   JUMP_BASE_CELLS: 1,         // directional range with no run-up.
