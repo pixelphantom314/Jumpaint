@@ -188,7 +188,7 @@
       position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%);
       display: flex; align-items: center; gap: 9px; padding: 0;
       border: 0; border-radius: 0; background: transparent;
-      color: rgba(255,255,255,0.72); font-size: 10px; pointer-events: auto; opacity: 0.9;
+      color: rgba(255,255,255,0.72); font-size: 10px; pointer-events: auto; opacity: 0.9; z-index: 4;
     }
     #redraw-controls[hidden], #draw-toolbox[hidden] { display: none; }
     #redraw-controls input[type="range"] { width: min(320px, 30vw); accent-color: var(--bp-accent); }
@@ -446,7 +446,7 @@
             <span class="camera-setup-label">Camera</span>
             <div class="camera-options" role="group" aria-label="Camera setup">
               <button id="camera-mode-free" type="button" data-camera-mode="free" aria-pressed="false">FREE ORBIT + ZOOM</button>
-              <button id="camera-mode-fixed" type="button" data-camera-mode="fixed" aria-pressed="true">FIXED · WASD</button>
+              <button id="camera-mode-fixed" type="button" data-camera-mode="fixed" aria-pressed="true">FIXED · FOLLOWS FACE</button>
             </div>
             <div id="camera-description" class="camera-description" aria-live="polite"></div>
           </div>
@@ -470,7 +470,7 @@
             <span class="keys-help-keys"><kbd>DRAG</kbd><kbd>WHEEL</kbd></span>
           </div>
           <div id="start-keys-fixed-camera-row" class="keys-help-row" hidden>
-            <span class="keys-help-label">Camera facing</span>
+            <span class="keys-help-label">Intro camera heading</span>
             <span class="keys-help-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
           </div>
           <div class="keys-help-row">

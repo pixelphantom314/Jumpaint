@@ -49,7 +49,7 @@ export const CFG = {
   LIVE_DRAW_CHARGES: 10,       // one emergency platform per run for the experiment.
   MOVE_SPEED: 5.2,
   JUMP_SPEED: 7.2,
-  JUMP_BASE_CELLS: 1,         // directional range with no run-up.
+  JUMP_BASE_CELLS: 0,         // horizontal jump distance = run-up cells (symmetric); 0 run-up = vertical hop.
   JUMP_CELLS_PER_MOMENTUM: 1, // symmetric rule: each completed run-up cell adds one jump cell.
   JUMP_MAX_CELLS: 20,         // reserved future safety cap; currently not applied.
   MOMENTUM_MAX_CELLS: 3,      // reserved future safety cap; currently not applied.

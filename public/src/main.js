@@ -11,6 +11,7 @@ import { createCameraRig, applyFrustum, setIso, setFlat, setThirdPersonIso, rese
 import { loadDay } from './data.js';
 import { createPlayer } from './player.js?paint-1';
 import { createFallScheduler } from './fall.js?paint-1';
+import { initSolvtestMode } from './solvtest_mode.js?solvtest-1';
 // import { checkRules } from './rules.js';
 
 export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
@@ -41,7 +42,8 @@ async function boot() {
   if (hud) hud.hidden = false;
   const requestedMode = params.get('mode');
   const normalizedMode = requestedMode === 'live-draw' ? 'livedraw' : requestedMode;
-  const mode = ['drawtest', 'livedraw'].includes(normalizedMode) ? normalizedMode : 'drawtest';
+  const mode = ['drawtest', 'livedraw', 'solvtest'].includes(normalizedMode) ? normalizedMode : 'drawtest';
+  const solvtest = mode === 'solvtest';
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
   const drawPhysicsTest = mode === 'drawtest';
@@ -170,7 +172,10 @@ async function boot() {
     finalLayer: Math.min(CFG.FINAL_WIP_INDEX, Math.max(0, world.layers.length - 1)),
     checkpointLayer: 0,
   };
-  const player = day
+  // Solvability_Test Mode builds its own player with self-contained hooks, so
+  // don't create the gameplay-wired one here (its hooks reference HUD state
+  // declared after the solvtest early-return).
+  const player = day && !solvtest
     ? createPlayer(world, {
       onFell: ({ respawnLayer = 0, livesLost = 0, lives = 0, maxLives = CFG.MAX_LIVES } = {}) => {
         updateLevelHud();
@@ -199,6 +204,16 @@ async function boot() {
   const rig = createCameraRig(renderer, islandBox.getCenter(new THREE.Vector3()));
   frameStack(rig, renderer, islandBox);
 
+  // Visual Solvability_Test Mode is self-contained: it drives its own overlay,
+  // solver and render loop, so hand off here and skip the gameplay machine.
+  if (solvtest) {
+    if (!day) { setDayLabel('SOLVABILITY TEST needs a baked day (islands.json).'); return; }
+    setDayLabel(`Day ${day.canvas.day} · ${day.canvas.theme} · SOLVABILITY TEST · ${world.layers.length} layers`);
+    const solvtestApi = initSolvtestMode({ scene, world, rig, renderer, day });
+    window.CC = { THREE, scene, world, rig, renderer, day, player: solvtestApi.player };
+    return;
+  }
+
   if (redrawRange) {
     redrawRange.max = String(Math.max(0, world.layers.length - 1));
     redrawRange.value = String(redraw.cutoff);
@@ -221,10 +236,33 @@ async function boot() {
     KeyA: [-1, 0], KeyD: [1, 0],
   };
   const KEYS = { ...CHARACTER_KEYS, ...CAMERA_KEYS };
-  // TEST camera heading is independent from the character's Arrow-key facing.
-  // The initial heading is north, matching W / world -Z.
+  // Fixed Camera's intro heading is independent from the character's
+  // Arrow-key facing. The initial heading is north, matching W / world -Z.
   let cameraFacing = { x: 0, z: -1 };
   const heldKeys = new Set();
+  const relativeFacingAnchors = new Map();
+
+  // Convert an Arrow-key intent from character-relative coordinates into the
+  // cardinal world direction consumed by the grid physics. The anchor stays
+  // fixed for the duration of a held key so holding Right keeps walking in a
+  // straight relative direction instead of rotating 90 degrees every cell.
+  function characterWorldDirection(code, inputDirection) {
+    if (!player) return inputDirection;
+    if (!relativeFacingAnchors.has(code)) relativeFacingAnchors.set(code, player.facing());
+    const facing = relativeFacingAnchors.get(code);
+    const forward = {
+      x: Math.round(facing.x),
+      z: Math.round(facing.z),
+    };
+    const right = { x: -forward.z, z: forward.x };
+    const [inputX, inputZ] = inputDirection;
+    const forwardAmount = -inputZ;
+    return [
+      right.x * inputX + forward.x * forwardAmount,
+      right.z * inputX + forward.z * forwardAmount,
+    ];
+  }
+
   window.addEventListener('keydown', (e) => {
     heldKeys.add(e.code);
     if (startKeysHelpOverlay && !startKeysHelpOverlay.hidden) {
@@ -247,13 +285,10 @@ async function boot() {
       player?.jump();
       return;
     }
-    // In fixed gameplay, WASD changes the camera's horizontal facing. Handle
-    // it before any vertical-camera shortcut so W/S can never pan the camera
-    // vertically by accident. Plan Stage stays separate: it remains the free
-    // inspection camera with its own vertical controls.
+    // Before gameplay, WASD can choose the initial heading of the Fixed
+    // Camera. Once gameplay starts, Fixed Camera follows the character face.
     const fixedCameraFacingActive = CAMERA_KEYS[e.code] && (
-      (state === STATE.PLAY && gameplayCameraMode === 'fixed' && closeCharacterCamera)
-      || (state === STATE.ORBIT && planningReady && !planningActive && gameplayCameraMode === 'fixed')
+      state === STATE.ORBIT && planningReady && !planningActive && gameplayCameraMode === 'fixed'
     );
     if (fixedCameraFacingActive) {
       e.preventDefault();
@@ -297,33 +332,34 @@ async function boot() {
       if (e.code === 'Escape' || e.code === 'KeyI') cancelLiveInk();
       return;
     }
-    // TEST mode reserves WASD for the camera. Arrow keys are the only
-    // character movement keys in that mode.
-    if (characterPhysics && CAMERA_KEYS[e.code]) {
-      e.preventDefault();
-      cameraFacing = { x: CAMERA_KEYS[e.code][0], z: CAMERA_KEYS[e.code][1] };
-      return;
-    }
     const characterKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
     if (characterKeys[e.code]) {
       e.preventDefault();
+      const direction = characterWorldDirection(e.code, characterKeys[e.code]);
       // Support either key order: SPACE+direction and direction+SPACE both
       // become the same directional parabolic jump. A later direction key
       // replaces an already-started vertical jump immediately.
-      if (heldKeys.has('Space') && !e.repeat) player.jump(...characterKeys[e.code]);
-      else player.move(...characterKeys[e.code]);
+      if (heldKeys.has('Space') && !e.repeat) player.jump(...direction);
+      else player.move(...direction);
     }
     else if (e.code === 'Space') {
       e.preventDefault();
       // Combine SPACE with the currently held walk direction for a
       // directional parabolic jump.
       const directionKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
-      const direction = Object.entries(directionKeys).find(([code]) => heldKeys.has(code))?.[1] || [0, 0];
+      const directionEntry = Object.entries(directionKeys)
+        .find(([code]) => heldKeys.has(code));
+      const direction = directionEntry
+        ? characterWorldDirection(directionEntry[0], directionEntry[1])
+        : [0, 0];
       player.jump(...direction);
     }
     else if (e.code === 'KeyO' || e.code === 'Escape') { e.preventDefault(); toOrbit(); }
   });
-  window.addEventListener('keyup', (e) => heldKeys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    heldKeys.delete(e.code);
+    if (CHARACTER_KEYS[e.code]) relativeFacingAnchors.delete(e.code);
+  });
 
   redrawRange?.addEventListener('input', () => {
     redraw.cutoff = Number(redrawRange.value) || 0;
@@ -380,20 +416,26 @@ async function boot() {
         // Physics inspection keeps the exploded-level orbit camera interactive.
         rig.controls.update();
         } else if (characterPhysics) {
-        // Character physics modes keep camera and character controls separate:
-        // WASD selects the camera heading, while arrows drive the character.
-        const characterKeys = characterPhysics ? CHARACTER_KEYS : KEYS;
-        const direction = Object.entries(characterKeys).find(([code]) => heldKeys.has(code))?.[1];
+        // Arrows are character-relative. Resolve the held key against the
+        // facing that was active when that key was pressed, so holding a key
+        // walks in one world direction while the character faces that way.
+        const characterKeys = CHARACTER_KEYS;
+        const directionEntry = Object.entries(characterKeys)
+          .find(([code]) => heldKeys.has(code));
+        const direction = directionEntry
+          ? characterWorldDirection(directionEntry[0], directionEntry[1])
+          : null;
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
         if (characterInspection || closeCharacterCamera) {
-          const cameraDirection = Object.entries(CAMERA_KEYS).find(([code]) => heldKeys.has(code))?.[1];
-          if (cameraDirection) cameraFacing = { x: cameraDirection[0], z: cameraDirection[1] };
+          // Fixed Camera follows the character's actual facing during
+          // gameplay. WASD is not a second camera-heading control here.
+          cameraFacing = player.facing();
           const p = player.worldPos();
           tmp.set(p.x, p.y, p.z);
           rig.target.lerp(tmp, CFG.FOLLOW_LERP);
-          setThirdPersonIso(rig.cam, tmp, cameraFacing);
+          setThirdPersonIso(rig.cam, tmp, player.facing());
         } else if (drawPhysicsTest || liveDraw) {
           // DRAW TEST and LIVE DRAW keep the full physics scene inspectable.
           // OrbitControls owns the camera while Arrow keys control the player.
@@ -405,7 +447,10 @@ async function boot() {
         } else {
         // Keep walking while a direction is held instead of depending on
         // operating-system key-repeat timing.
-        const direction = Object.entries(KEYS).find(([code]) => heldKeys.has(code))?.[1];
+        const directionEntry = Object.entries(KEYS).find(([code]) => heldKeys.has(code));
+        const direction = directionEntry
+          ? characterWorldDirection(directionEntry[0], directionEntry[1])
+          : null;
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
@@ -487,14 +532,18 @@ async function boot() {
     if (cameraDescription) {
       cameraDescription.textContent = free
         ? 'Drag to orbit around the level and use the wheel to zoom. The full world stays visible for inspection.'
-        : 'The camera stays close to the character. Press W/A/S/D to change the direction the camera faces.';
+        : 'Intro: use W/A/S/D to choose the initial heading. Gameplay: the close camera follows the character\'s facing.';
     }
   }
 
   function syncCameraKeyRows() {
     const free = gameplayCameraMode === 'free';
     if (startKeysFreeCameraRow) startKeysFreeCameraRow.hidden = !free;
-    if (startKeysFixedCameraRow) startKeysFixedCameraRow.hidden = free;
+    const showIntroHeading = !free
+      && state === STATE.ORBIT
+      && planningReady
+      && !planningActive;
+    if (startKeysFixedCameraRow) startKeysFixedCameraRow.hidden = !showIntroHeading;
   }
 
   function setKeysHelpOpen(open) {
@@ -668,10 +717,11 @@ async function boot() {
         rig.cam.zoom = 1;
         rig.viewSize = CFG.PLAY_VIEW;
         applyFrustum(rig.cam, renderer, rig.viewSize);
-        setThirdPersonIso(rig.cam, rig.target, cameraFacing);
+        setThirdPersonIso(rig.cam, rig.target, player.facing());
       } else if (drawPhysicsTest || liveDraw) {
         // DRAW TEST and LIVE DRAW begin gameplay in a close character view.
         // Free setup remains orbitable; fixed setup uses the branch above.
+        cameraFacing = player.facing();
         setFreeCharacterCamera();
       } else {
         // Re-enter inspection from a deterministic full-level view, even if
@@ -687,7 +737,7 @@ async function boot() {
     player.show();
     world.ground.visible = false;
     if (gameplayCameraMode === 'fixed') {
-      setFixedCharacterCamera({ resetView: true });
+      setFixedCharacterCamera({ resetView: true, followFacing: true });
     } else {
       frameStack(rig, renderer, islandBox);
       enableInspectionCamera();
@@ -914,7 +964,7 @@ async function boot() {
     rig.controls.update();
   }
 
-  function setFixedCharacterCamera({ resetView = false } = {}) {
+  function setFixedCharacterCamera({ resetView = false, followFacing = state === STATE.PLAY } = {}) {
     if (!player) return;
     rig.controls.enabled = false;
     if (resetView) {
@@ -926,7 +976,9 @@ async function boot() {
     const p = player.worldPos();
     rig.target.set(p.x, p.y, p.z);
     rig.controls.target.copy(rig.target);
-    setThirdPersonIso(rig.cam, rig.target, cameraFacing);
+    const facing = followFacing ? player.facing() : cameraFacing;
+    if (followFacing) cameraFacing = facing;
+    setThirdPersonIso(rig.cam, rig.target, facing);
   }
 
   function applyPlanModeIntroCamera({ focusCharacter = true } = {}) {
@@ -944,9 +996,10 @@ async function boot() {
   }
 
   function applyGameplayCameraSetup() {
+    cameraFacing = player?.facing() || cameraFacing;
     if (gameplayCameraMode === 'fixed') {
       closeCharacterCamera = true;
-      setFixedCharacterCamera({ resetView: true });
+      setFixedCharacterCamera({ resetView: true, followFacing: true });
     } else {
       closeCharacterCamera = false;
       setFreeCharacterCamera();
@@ -1003,7 +1056,10 @@ async function boot() {
   }
 
   function updateRedrawView() {
-    const active = !!day && (state === STATE.ORBIT || inkActive);
+    // Redraw remains available while the level is running in either gameplay
+    // mode, so the player can inspect/filter the falling WIPs without leaving
+    // the game. Drawing itself is still gated separately by drawingIsAvailable().
+    const active = !!day && (state === STATE.ORBIT || state === STATE.PLAY || inkActive);
     if (redrawControls) redrawControls.hidden = !active;
     if (redrawValue) redrawValue.textContent = active ? `Layer ${redraw.cutoff}` : '';
     if (redrawHL) redrawHL.checked = redraw.highlight;
@@ -1485,15 +1541,21 @@ async function boot() {
 
   function updatePlayableVisibility() {
     if (!player || state !== STATE.PLAY) return;
+    const redrawActive = !!day && (state === STATE.PLAY || inkActive);
+    const visibleThroughRedraw = (layer) => (
+      !layer.hideAtBottom && (!redrawActive || layer.index <= redraw.cutoff)
+    );
     if (worldInspection || characterInspection || drawPhysicsTest || liveDraw) {
       world.layers.forEach((o) => {
-        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = !o.hideAtBottom; });
+        [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => {
+          if (part) part.visible = visibleThroughRedraw(o);
+        });
       });
       return;
     }
     const current = player.state.layer;
     world.layers.forEach((o) => {
-      const visible = !o.hideAtBottom && o.index <= current + 1;
+      const visible = visibleThroughRedraw(o) && o.index <= current + 1;
       [o.mesh, o.tileMesh, o.side, o.bottom].forEach((part) => { if (part) part.visible = visible; });
     });
   }
@@ -1550,16 +1612,17 @@ async function boot() {
       : s === STATE.PLAY ? (worldInspection
         ? 'WORLD PHYSICS · Drag to orbit · watching WIPs fall into the canvas'
         : characterInspection
-          ? 'CHARACTER PHYSICS · Arrow keys character · SPACE jump · WASD camera heading · O opens orbit view'
+          ? 'CHARACTER PHYSICS · Arrow keys relative to facing · SPACE jump · O opens orbit view'
           : liveDraw
-            ? 'LIVE DRAW · Arrow keys character · SPACE jump · I emergency ink · Drag to orbit/zoom'
+            ? 'LIVE DRAW · Arrow keys relative to facing · SPACE jump · I emergency ink · Drag to orbit/zoom'
           : drawPhysicsTest
-            ? 'DRAW TEST · Arrow keys character · SPACE jump · Drag to orbit/zoom · O opens plan view'
-            : 'GAMEPLAY · WASD/Arrows walk · SPACE jump · O reopen the plan view')
+            ? 'DRAW TEST · Arrow keys relative to facing · SPACE jump · Drag to orbit/zoom · O opens plan view'
+            : 'GAMEPLAY · Arrows relative to facing · SPACE jump · O reopen the plan view')
       : '';
     updateRedrawView();
     updateLevelHud();
     syncIntroModeChoice();
+    syncCameraKeyRows();
   }
 
   function setTimer(seconds) {

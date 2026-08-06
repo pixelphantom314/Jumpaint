@@ -4,8 +4,8 @@
     {
       "name": "canvas-collapse",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["scripts/devserver.py", "8000", "public"],
-      "port": 8000
+      "runtimeArgs": ["scripts/devserver.py", "8137", "public"],
+      "port": 8137
     }
   ]
 }
