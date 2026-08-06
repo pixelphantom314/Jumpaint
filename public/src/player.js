@@ -1,7 +1,7 @@
 // player.js — grid-based platformer controller with jump and gravity motion.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?paint-1';
+import { CFG } from './config.js?checkpoint-1';
 
 function makeCharacter(u) {
   const group = new THREE.Group();
@@ -99,6 +99,7 @@ export function createPlayer(world, hooks = {}) {
       ? { gx: baked.gx, gy: baked.gy }
       : findLargestIslandCenter(layer);
   };
+  let checkpoint = null;
   const findNextRespawnLayer = (fromLayer, reason = 'void') => {
     const current = layers[fromLayer];
     const currentY = current?.mesh?.position.y ?? Infinity;
@@ -106,10 +107,18 @@ export function createPlayer(world, hooks = {}) {
       && !current?.landed
       && currentY > CFG.GROUND_Y + 0.001;
 
-    if (reason !== 'platform-reached-bottom' && currentIsActive) {
-      // A normal void, border, or crush death does not remove the platform.
-      // Respawn on the platform where the character was standing.
-      return fromLayer;
+    if (reason !== 'platform-reached-bottom') {
+      // Once a checkpoint exists, ordinary falls and crushes return to its
+      // saved active platform. Before the first checkpoint this is equivalent
+      // to the original rule: respawn on the platform where the character was
+      // standing, provided that platform is still active.
+      const checkpointLayer = checkpoint?.layer;
+      const checkpointPlatform = layers[checkpointLayer];
+      const checkpointIsActive = checkpointPlatform?.mask?.includes('1')
+        && !checkpointPlatform?.landed
+        && (checkpointPlatform.mesh?.position.y ?? Infinity) > CFG.GROUND_Y + 0.001;
+      if (checkpointIsActive) return checkpointLayer;
+      if (currentIsActive) return fromLayer;
     }
 
     // When the current platform reaches the canvas bottom it becomes
@@ -137,10 +146,12 @@ export function createPlayer(world, hooks = {}) {
 
   const state = {
     layer: startIndex, cx: spawn.gx, cy: spawn.gy,
-    grounded: true, jumping: false, walking: false, dead: false, livesLost: 0,
+    grounded: true, jumping: false, walking: false, dead: false,
+    lives: CFG.MAX_LIVES, maxLives: CFG.MAX_LIVES, livesLost: 0,
     facing: { x: 0, z: -1 },
     momentumCells: 0,
   };
+  checkpoint = { layer: startIndex, gx: spawn.gx, gy: spawn.gy };
   const velocity = new THREE.Vector3();
   let jumpCooldown = 0;
   let lastFeetY = baseY(startIndex);
@@ -341,6 +352,7 @@ export function createPlayer(world, hooks = {}) {
     group.position.y = baseY(layerIndex);
     lastFeetY = group.position.y;
     hooks.onPlatformChanged?.(layerIndex);
+    hooks.onLanded?.(layerIndex);
     if (layerIndex < layers.length - 1
       && layers[layerIndex].landed
       && layers[layerIndex].mesh.position.y <= CFG.GROUND_Y + 0.001) {
@@ -350,7 +362,9 @@ export function createPlayer(world, hooks = {}) {
 
   function respawn(fromLayer = state.layer, reason = 'void') {
     const respawnLayer = findNextRespawnLayer(fromLayer, reason);
-    const s = findSpawnCell(layers[respawnLayer]);
+    const s = checkpoint?.layer === respawnLayer
+      ? { gx: checkpoint.gx, gy: checkpoint.gy }
+      : findSpawnCell(layers[respawnLayer]);
     state.layer = respawnLayer;
     state.cx = s.gx; state.cy = s.gy;
     state.dead = false; state.jumping = false; state.walking = false; state.grounded = true;
@@ -362,10 +376,18 @@ export function createPlayer(world, hooks = {}) {
     velocity.set(0, 0, 0);
     snap();
     hooks.onPlatformChanged?.(respawnLayer);
-    hooks.onFell?.({ reason, fromLayer, respawnLayer, livesLost: state.livesLost });
+    hooks.onFell?.({
+      reason,
+      fromLayer,
+      respawnLayer,
+      livesLost: state.livesLost,
+      lives: state.lives,
+      maxLives: state.maxLives,
+    });
   }
 
   function loseLife(reason, fromLayer = state.layer) {
+    state.lives = Math.max(0, state.lives - 1);
     state.livesLost += 1;
     respawn(fromLayer, reason);
   }
@@ -535,7 +557,7 @@ export function createPlayer(world, hooks = {}) {
     move,
     setMovementIntent,
     jump(dx = 0, dz = 0) { jump(dx, dz); },
-    atGoal: () => state.layer === layers.length - 1 && state.grounded,
+    atGoal: (goalLayer = layers.length - 1) => state.layer === goalLayer && state.grounded,
     show() { group.visible = true; snap(); },
     hide() { group.visible = false; },
     worldPos() { return group.position; },
@@ -548,10 +570,18 @@ export function createPlayer(world, hooks = {}) {
     onLayerInserted(insertIndex) {
       // A newly drawn layer is inserted into the z-ordered array. Keep the
       // player attached to the same original WIP if it was at/above it.
+      if (checkpoint && checkpoint.layer >= insertIndex) checkpoint.layer += 1;
       if (state.layer < insertIndex) return;
       state.layer += 1;
       group.position.y = baseY(state.layer);
       lastFeetY = group.position.y;
+    },
+    getCell() { return { gx: state.cx, gy: state.cy }; },
+    setCheckpoint(layerIndex, gx = state.cx, gy = state.cy) {
+      checkpoint = { layer: layerIndex, gx, gy };
+    },
+    restoreLives() {
+      state.lives = state.maxLives;
     },
   };
 }

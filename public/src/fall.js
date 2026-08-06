@@ -4,7 +4,7 @@
 // Each motion step moves every layer that is still above the bottom by one
 // layer gap, keeping the collapse fluid while preserving paint order.
 
-import { CFG } from './config.js?paint-1';
+import { CFG } from './config.js?checkpoint-1';
 
 export function createFallScheduler(world, hooks = {}) {
   const layers = world.layers || world.islands || [];

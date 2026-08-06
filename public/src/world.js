@@ -1,7 +1,7 @@
 // world.js — scene, background, ground, and the stack of painted layers.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?paint-1';
+import { CFG } from './config.js?checkpoint-1';
 import { loadPixelTexture } from './data.js';
 
 export function createWorld(scene, bgColor = CFG.BG_COLOR) {

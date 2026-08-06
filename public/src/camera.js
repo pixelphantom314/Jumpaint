@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CFG } from './config.js?solvability-25';
+import { CFG } from './config.js?checkpoint-1';
 
 export function applyFrustum(cam, renderer, viewSize = CFG.ORTHO_VIEW) {
   const el = renderer.domElement;

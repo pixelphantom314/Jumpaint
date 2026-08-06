@@ -38,10 +38,11 @@ export const CFG = {
   CHARACTER_PHYSICS_INSPECTION: false,
 
   // --- movement / physics ---
-  PLAN_TIME: 180,
+  MAX_LIVES: 30,              // restored whenever a new level checkpoint is reached.
+  PLAN_TIME: 500,
   // Temporary planning-stage paint budget. Keep this as one dial until the
   // BasePaint-style quota rules are finalized.
-  PLAN_DRAW_CELL_LIMIT: 200,
+  PLAN_DRAW_CELL_LIMIT: 2000,
   PLAN_DRAW_BRUSH_MAX: 8,
   LIVE_DRAW_TIME: 45,         // seconds available for one emergency ink pause.
   LIVE_DRAW_CELL_LIMIT: 200,   // smaller mid-game charge than the planning budget.
@@ -58,6 +59,12 @@ export const CFG = {
   PLAYER_LIFT: 0.04,
   FALL_Y: -0.8,         // crossing the bottom surface counts as a lost life.
   LEVEL_BORDER_CELLS: 1, // safe margin beyond the baked canvas before a life is lost.
+
+  // Day 1086 is currently a 53-layer world: four 13-layer sections plus the
+  // final WIP at layer 52. These are array positions before any player-drawn
+  // layers are inserted; the runtime shifts them when that happens.
+  LEVEL_CHECKPOINT_LAYERS: [13, 26, 39],
+  FINAL_WIP_INDEX: 52,
 
   // --- fall / difficulty (the main dial for feel) ---
   FALL_INTERVAL: 1700,  // ms between collapse steps; matches the fall duration for a continuous wave.

@@ -5,7 +5,7 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?paint-1';
+import { CFG } from './config.js?checkpoint-1';
 import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack, buildDrawnLayer } from './world.js?paint-1';
 import { createCameraRig, applyFrustum, setIso, setFlat, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
 import { loadDay } from './data.js';
@@ -117,6 +117,7 @@ async function boot() {
   const redrawRange = document.getElementById('redraw-layer');
   const redrawValue = document.getElementById('redraw-value');
   const redrawHL = document.getElementById('redraw-hl');
+  const levelStatus = document.getElementById('level-status');
   const drawToolbox = document.getElementById('draw-toolbox');
   const drawModeButton = document.getElementById('draw-mode');
   const eraseModeButton = document.getElementById('erase-mode');
@@ -162,10 +163,24 @@ async function boot() {
     cameraSnapshot: null,
     savedCount: 0,
   };
+  const levelState = {
+    currentLevel: 1,
+    checkpointLayers: CFG.LEVEL_CHECKPOINT_LAYERS
+      .filter((layerIndex) => layerIndex < world.layers.length),
+    finalLayer: Math.min(CFG.FINAL_WIP_INDEX, Math.max(0, world.layers.length - 1)),
+    checkpointLayer: 0,
+  };
   const player = day
     ? createPlayer(world, {
-      onFell: ({ respawnLayer = 0, livesLost = 0 } = {}) => flash(`LIFE LOST ${livesLost} / respawned on layer ${respawnLayer}`),
-      onPlatformChanged: () => updatePlayableVisibility(),
+      onFell: ({ respawnLayer = 0, livesLost = 0, lives = 0, maxLives = CFG.MAX_LIVES } = {}) => {
+        updateLevelHud();
+        flash(`LIFE LOST · ${lives}/${maxLives} · respawned on layer ${respawnLayer}`);
+      },
+      onPlatformChanged: () => {
+        updatePlayableVisibility();
+        updateLevelHud();
+      },
+      onLanded: (layerIndex) => handleCheckpointLanding(layerIndex),
     })
     : null;
   const fall = day ? createFallScheduler(world, {
@@ -386,6 +401,7 @@ async function boot() {
         } else {
           rig.controls.update();
         }
+        if (player.atGoal(levelState.finalLayer) && fall?.isComplete()) finishPlay();
         } else {
         // Keep walking while a direction is held instead of depending on
         // operating-system key-repeat timing.
@@ -404,7 +420,7 @@ async function boot() {
           rig.controls.update();
         }
         updatePlayableVisibility();
-        if (player.atGoal() && fall?.isComplete()) finishPlay();
+        if (player.atGoal(levelState.finalLayer) && fall?.isComplete()) finishPlay();
         }
       }
     } else if (rig.controls.enabled) {
@@ -547,6 +563,55 @@ async function boot() {
     if (!visible) setKeysHelpOpen(false);
   }
 
+  function shiftLevelBoundaries(insertIndex) {
+    levelState.checkpointLayers = levelState.checkpointLayers
+      .map((layerIndex) => layerIndex >= insertIndex ? layerIndex + 1 : layerIndex);
+    if (levelState.finalLayer >= insertIndex) levelState.finalLayer += 1;
+    if (levelState.checkpointLayer >= insertIndex) levelState.checkpointLayer += 1;
+  }
+
+  function resetCheckpointResources() {
+    player?.restoreLives();
+    clearDrawingDraft();
+    drawing.active = false;
+    drawing.mode = 'draw';
+    inkLeft = 0;
+    inkTargetLayer = null;
+    if (liveDraw) inkCharges = CFG.LIVE_DRAW_CHARGES;
+    syncDrawingControls();
+  }
+
+  function handleCheckpointLanding(layerIndex) {
+    const checkpointPosition = levelState.checkpointLayers.indexOf(layerIndex);
+    if (checkpointPosition < 0) return;
+
+    const checkpointLevel = checkpointPosition + 2;
+    if (checkpointLevel <= levelState.currentLevel) return;
+
+    const layer = world.layers[layerIndex];
+    if (!layer || layer.landed || layer.mesh.position.y <= CFG.GROUND_Y + 0.001) return;
+
+    const cell = player?.getCell?.();
+    if (!cell) return;
+    levelState.currentLevel = checkpointLevel;
+    levelState.checkpointLayer = layerIndex;
+    player?.setCheckpoint(layerIndex, cell.gx, cell.gy);
+    resetCheckpointResources();
+
+    if (drawPhysicsTest) {
+      // Plan Mode gets a fresh planning stage at the checkpoint. Pause the
+      // collapse while the player draws, then lockPlay() resumes it when the
+      // new countdown expires.
+      fall?.pause();
+      startPlanning();
+    } else {
+      updatePlayableVisibility();
+      setTimer(0);
+    }
+    updateLevelHud();
+    flash(`LEVEL ${checkpointLevel} CHECKPOINT`);
+  }
+
   function startPlanning({ deferStart = false } = {}) {
     const wasIntroTour = introTourActive;
     stopIntroTour();
@@ -570,6 +635,7 @@ async function boot() {
     }
     setState(STATE.ORBIT);
     setTimer(planningActive ? planningLeft : 0);
+    syncDrawingControls();
     syncStartButton();
     syncIntroModeChoice();
   }
@@ -977,7 +1043,9 @@ async function boot() {
   }
 
   function drawingIsAvailable() {
-    const planning = state === STATE.ORBIT && planningReady;
+    // The mode intro may already be prepared, but drawing starts only after
+    // START opens the active timed Plan Stage.
+    const planning = state === STATE.ORBIT && planningReady && planningActive;
     const emergency = liveDraw && state === STATE.PLAY && inkActive;
     return !!day && (planning || emergency) && !worldInspection && !characterInspection;
   }
@@ -1383,9 +1451,13 @@ async function boot() {
     if (liveSave) fall?.insertLayer(insertIndex, layer);
     else world.layers.splice(insertIndex, 0, layer);
     world.islands = world.layers;
+    // Keep checkpoint boundaries tied to the original WIP sequence. A drawn
+    // platform inserted before a boundary shifts that boundary upward by one.
+    shiftLevelBoundaries(insertIndex);
     if (liveSave) reindexLayerMetadata();
     else reindexLayerStack();
     player?.onLayerInserted(insertIndex);
+    updateLevelHud();
     if (liveSave) inkCharges = Math.max(0, inkCharges - 1);
     clearDrawingDraft();
     drawing.active = false;
@@ -1426,6 +1498,38 @@ async function boot() {
     });
   }
 
+  function updateLevelHud() {
+    if (!levelStatus) return;
+    const visible = !!player && (
+      state === STATE.PLAY
+      || (state === STATE.ORBIT && planningReady)
+    );
+    levelStatus.hidden = !visible;
+    if (!visible || !world.layers.length) return;
+
+    const currentLayer = Math.max(
+      0,
+      Math.min(player.state.layer, Math.max(0, world.layers.length - 1)),
+    );
+    const lives = Math.max(0, player.state.lives ?? CFG.MAX_LIVES);
+    const maxLives = player.state.maxLives ?? CFG.MAX_LIVES;
+    const nextCheckpoint = levelState.checkpointLayers
+      .find((layerIndex) => layerIndex > currentLayer);
+    const targetLayer = nextCheckpoint ?? levelState.finalLayer;
+
+    let progress;
+    if (currentLayer >= levelState.finalLayer) {
+      progress = 'FINAL WIP REACHED';
+    } else {
+      const remaining = Math.max(0, targetLayer - currentLayer);
+      const unit = remaining === 1 ? 'LAYER' : 'LAYERS';
+      progress = nextCheckpoint == null
+        ? `FINAL WIP IN ${remaining} ${unit}`
+        : `NEXT LEVEL IN ${remaining} ${unit}`;
+    }
+    levelStatus.textContent = `LEVEL ${levelState.currentLevel} · LIVES ${lives}/${maxLives} · ${progress}`;
+  }
+
   function finishPlay() {
     setState(STATE.WIN);
     flash('Canvas complete — final WIP reached');
@@ -1454,6 +1558,7 @@ async function boot() {
             : 'GAMEPLAY · WASD/Arrows walk · SPACE jump · O reopen the plan view')
       : '';
     updateRedrawView();
+    updateLevelHud();
     syncIntroModeChoice();
   }
 
