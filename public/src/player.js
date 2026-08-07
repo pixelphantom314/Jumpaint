@@ -590,9 +590,32 @@ export function createPlayer(world, hooks = {}) {
     setCheckpoint(layerIndex, gx = state.cx, gy = state.cy) {
       checkpoint = { layer: layerIndex, gx, gy };
     },
+    reset(layerIndex = startIndex, gx = state.cx, gy = state.cy) {
+      state.layer = layerIndex;
+      state.cx = gx;
+      state.cy = gy;
+      state.grounded = true;
+      state.jumping = false;
+      state.walking = false;
+      state.dead = false;
+      state.momentumCells = 0;
+      state.lives = state.maxLives;
+      state.livesLost = 0;
+      state.facing.x = 0;
+      state.facing.z = -1;
+      group.rotation.y = 0;
+      velocity.set(0, 0, 0);
+      jumpCooldown = 0;
+      walkTween = null;
+      jumpTarget = null;
+      jumpRedirectWindow = 0;
+      movementIntent = { x: 0, z: 0 };
+      momentumDirection = null;
+      snap();
+      checkpoint = { layer: layerIndex, gx, gy };
+    },
     restoreLives() {
       state.lives = state.maxLives;
     },
   };
 }
-

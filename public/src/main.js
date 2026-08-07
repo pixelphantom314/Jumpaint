@@ -51,7 +51,10 @@ async function boot() {
   const lobby = document.getElementById('lobby');
   const gameCanvas = document.getElementById('game');
   const hud = document.getElementById('hud');
+  const bootLoading = document.getElementById('boot-loading');
   if (!requestedDayParam) {
+    document.documentElement.dataset.appBoot = 'lobby';
+    if (bootLoading) bootLoading.hidden = true;
     lobby?.removeAttribute('hidden');
     if (gameCanvas) gameCanvas.hidden = true;
     if (hud) hud.hidden = true;
@@ -62,13 +65,13 @@ async function boot() {
   if (hud) hud.hidden = false;
   const requestedMode = params.get('mode');
   const normalizedMode = requestedMode === 'live-draw' ? 'livedraw' : requestedMode;
-  const mode = ['drawtest', 'livedraw', 'solvtest'].includes(normalizedMode) ? normalizedMode : 'drawtest';
+  let mode = ['drawtest', 'livedraw', 'solvtest'].includes(normalizedMode) ? normalizedMode : 'drawtest';
   const solvtest = mode === 'solvtest';
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
-  const drawPhysicsTest = mode === 'drawtest';
-  const liveDraw = mode === 'livedraw';
-  const characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
+  let drawPhysicsTest = mode === 'drawtest';
+  let liveDraw = mode === 'livedraw';
+  let characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
   // Apply the chosen difficulty into CFG before the world/player are built, so
   // lives, ink charges, plan pixels and fall speed all take from the preset.
   // Solvtest keeps the raw CFG so its Build Report stays a stable reference.
@@ -106,17 +109,25 @@ async function boot() {
     day = await loadDay(requestedDay);
     if (characterInspection) buildCharacterTestArena(world, day.grid);
     else await buildStack(world, day);
-    setDayLabel(characterInspection
-      ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
-      : drawPhysicsTest
-        ? `Day ${day.canvas.day} · ${day.canvas.theme} · DRAW TEST · ${world.layers.length} LAYERS`
-      : liveDraw
-        ? `Day ${day.canvas.day} · ${day.canvas.theme} · LIVE DRAW · ${world.layers.length} LAYERS`
-      : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
+    updateModeLabel();
   } catch (err) {
     console.warn('[boot] no baked day, using placeholder stack:', err.message);
     buildPlaceholderStack(world);
     setDayLabel(`placeholder stack · ${err.message}`);
+  }
+
+  document.documentElement.dataset.appBoot = 'ready';
+  if (bootLoading) bootLoading.hidden = true;
+
+  function updateModeLabel() {
+    if (!day) return;
+    setDayLabel(characterInspection
+      ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
+      : drawPhysicsTest
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · DRAW TEST · ${world.layers.length} LAYERS`
+        : liveDraw
+          ? `Day ${day.canvas.day} · ${day.canvas.theme} · LIVE DRAW · ${world.layers.length} LAYERS`
+          : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
   }
 
   renderSolvabilityReport(null);
@@ -216,6 +227,9 @@ async function boot() {
       },
       onLanded: (layerIndex) => handleCheckpointLanding(layerIndex),
     })
+    : null;
+  const initialSpawn = player
+    ? { layer: player.state.layer, gx: player.state.cx, gy: player.state.cy }
     : null;
   const fall = day ? createFallScheduler(world, {
     onFallComplete: ({ layer }) => {
@@ -668,14 +682,40 @@ async function boot() {
 
   function selectIntroMode(nextMode) {
     if (!introTourActive) return;
+    if (nextMode !== 'drawtest' && nextMode !== 'livedraw') {
+      const next = new URL(window.location.href);
+      next.searchParams.set('mode', nextMode);
+      next.searchParams.delete('intro');
+      next.searchParams.delete('start');
+      window.location.assign(next.toString());
+      return;
+    }
+
+    // Plan/Live mode share the already-built world, player, fall scheduler and
+    // renderer. Switching in memory avoids the second full boot and prevents
+    // the static lobby from flashing during the transition.
+    mode = nextMode;
+    drawPhysicsTest = nextMode === 'drawtest';
+    liveDraw = nextMode === 'livedraw';
+    characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
     const next = new URL(window.location.href);
     next.searchParams.set('mode', nextMode);
     next.searchParams.delete('intro');
-    // SolvTest is its own self-contained overlay (no planning stage). Gameplay
-    // modes jump straight into the timed Plan Stage.
-    if (nextMode === 'solvtest') next.searchParams.delete('start');
-    else next.searchParams.set('start', 'planning');
-    window.location.assign(next.toString());
+    next.searchParams.set('start', 'planning');
+    window.history.replaceState({}, '', `${next.pathname}${next.search}${next.hash}`);
+    updateModeLabel();
+    inkActive = false;
+    inkLeft = 0;
+    inkTargetLayer = null;
+    inkCharges = liveDraw ? CFG.LIVE_DRAW_CHARGES : 0;
+    drawing.active = false;
+    drawing.cells.clear();
+    drawing.history = [];
+    drawing.historyIndex = -1;
+    drawing.strokeBefore = null;
+    if (initialSpawn) player?.reset(initialSpawn.layer, initialSpawn.gx, initialSpawn.gy);
+    startPlanning({ deferStart: true });
+    return;
   }
 
   function syncIntroModeChoice() {

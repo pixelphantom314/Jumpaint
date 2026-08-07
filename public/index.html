@@ -26,6 +26,24 @@
     body { font-family: var(--bp-mono); color: var(--bp-fg); }
     #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
+    /* A day URL boots the game instead of the gallery. Set by the tiny inline
+       head script below, before the module graph can execute, so navigation
+       never flashes the lobby while Three.js and the WIPs load. */
+    #boot-loading {
+      position: fixed; inset: 0; z-index: 30; display: none; place-items: center;
+      background: var(--bp-bg); color: var(--bp-fg); text-align: center;
+      pointer-events: auto;
+    }
+    #boot-loading .boot-card {
+      display: grid; gap: 8px; min-width: min(300px, calc(100vw - 40px));
+      padding: 24px 28px; border: 1px solid rgba(253,224,71,0.35);
+      border-radius: 8px; background: rgba(7,62,177,0.18);
+    }
+    #boot-loading strong { color: var(--bp-accent); font-size: 13px; letter-spacing: 1px; }
+    #boot-loading span { color: rgba(255,255,255,0.62); font-size: 11px; }
+    html[data-app-boot="loading"] #lobby { display: none; }
+    html[data-app-boot="loading"] #boot-loading { display: grid; }
+
     /* --- HUD overlay --- */
     #hud { position: fixed; inset: 0; pointer-events: none; }
     .title {
@@ -333,6 +351,13 @@
     }
   }
   </script>
+  <script>
+    // This runs before the deferred module so a direct day/mode navigation
+    // starts in the loading state instead of briefly painting the lobby.
+    if (new URLSearchParams(window.location.search).has('day')) {
+      document.documentElement.dataset.appBoot = 'loading';
+    }
+  </script>
 </head>
 <body>
   <main id="lobby" aria-labelledby="lobby-title">
@@ -395,6 +420,12 @@
       </section>
     </div>
   </main>
+  <div id="boot-loading" role="status" aria-live="polite">
+    <div class="boot-card">
+      <strong>LOADING WORLD</strong>
+      <span>Building the canvas layers…</span>
+    </div>
+  </div>
   <canvas id="game"></canvas>
 
   <div id="hud">
