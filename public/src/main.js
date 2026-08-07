@@ -30,10 +30,11 @@ import { createCameraRig, applyFrustum, setIso, setFlat, setThirdPersonIso, rese
 import { loadDay } from './data.js';
 import { createPlayer } from './player.js?paint-1';
 import { createFallScheduler } from './fall.js?paint-1';
+import { createEffects } from './effects.js?paint-1';
 import { initSolvtestMode } from './solvtest_mode.js?solvtest-1';
 // import { checkRules } from './rules.js';
 
-export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN' };
+export const STATE = { LOADING: 'LOADING', FLAT: 'FLAT', ORBIT: 'ORBIT', PLAY: 'PLAY', WIN: 'WIN', LOST: 'LOST' };
 
 boot().catch((e) => {
   console.error('[boot] failed:', e);
@@ -161,6 +162,7 @@ async function boot() {
   const introPlanButton = document.getElementById('intro-plan-mode');
   const introLiveDrawButton = document.getElementById('intro-live-draw-mode');
   const introHelpButton = document.getElementById('intro-mode-help-button');
+  const introSolvtestButton = document.getElementById('intro-solvtest'); // HACKATHON JUDGE ONLY
   const startModeActions = document.getElementById('start-actions');
   const startModeButton = document.getElementById('start-mode');
   const startKeysHelpButton = document.getElementById('start-keys-help-button');
@@ -205,6 +207,7 @@ async function boot() {
     ? createPlayer(world, {
       onFell: ({ respawnLayer = 0, livesLost = 0, lives = 0, maxLives = CFG.MAX_LIVES } = {}) => {
         updateLevelHud();
+        if (lives <= 0) { gameOver(); return; }
         flash(`LIFE LOST · ${lives}/${maxLives} · respawned on layer ${respawnLayer}`);
       },
       onPlatformChanged: () => {
@@ -223,6 +226,18 @@ async function boot() {
     },
     onComplete: () => flash('Canvas painted — all WIPs reached the bottom'),
   }) : null;
+
+  // --- gameplay visual effects: checkpoint flags + celebrations ---
+  const effects = (player && (drawPhysicsTest || liveDraw))
+    ? createEffects({ scene, world, grid: day?.grid || CFG.GRID_N })
+    : null;
+  const refreshCheckpointFlags = () => {
+    effects?.placeCheckpointFlags(
+      levelState.checkpointLayers,
+      (layerIndex) => player?.platformCenterCell?.(layerIndex),
+    );
+  };
+  refreshCheckpointFlags();
 
   // --- frame the camera on the ISLAND STACK only (centered + fit, true iso) ---
   const islandBox = new THREE.Box3();
@@ -250,7 +265,7 @@ async function boot() {
   if (introTourActive) startIntroTour();
 
   // Dev hook.
-  window.CC = { THREE, scene, world, rig, renderer, day, player, fall };
+  window.CC = { THREE, scene, world, rig, renderer, day, player, fall, effects };
 
   // --- input ---
   const CHARACTER_KEYS = {
@@ -411,6 +426,7 @@ async function boot() {
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta();
+    effects?.update(dt);
     if (state === STATE.ORBIT && introTourActive) {
       updateIntroTour(dt);
     } else if (state === STATE.ORBIT && planningActive) {
@@ -503,6 +519,7 @@ async function boot() {
   function setupIntroModeChoice() {
     introPlanButton?.addEventListener('click', () => selectIntroMode('drawtest'));
     introLiveDrawButton?.addEventListener('click', () => selectIntroMode('livedraw'));
+    introSolvtestButton?.addEventListener('click', () => selectIntroMode('solvtest')); // HACKATHON JUDGE ONLY
     startModeButton?.addEventListener('click', startSelectedMode);
     startKeysHelpButton?.addEventListener('click', () => setKeysHelpOpen(true));
     cameraModeFreeButton?.addEventListener('click', () => selectGameplayCamera('free'));
@@ -654,7 +671,10 @@ async function boot() {
     const next = new URL(window.location.href);
     next.searchParams.set('mode', nextMode);
     next.searchParams.delete('intro');
-    next.searchParams.set('start', 'planning');
+    // SolvTest is its own self-contained overlay (no planning stage). Gameplay
+    // modes jump straight into the timed Plan Stage.
+    if (nextMode === 'solvtest') next.searchParams.delete('start');
+    else next.searchParams.set('start', 'planning');
     window.location.assign(next.toString());
   }
 
@@ -668,6 +688,7 @@ async function boot() {
     const hideLiveDrawHint = state === STATE.PLAY && liveDraw;
     const hint = document.getElementById('hint');
     if (introModeChoice) introModeChoice.hidden = !visible;
+    if (introSolvtestButton) introSolvtestButton.hidden = !visible; // HACKATHON JUDGE ONLY
     if (startModeActions) startModeActions.hidden = !controlsVisible;
     if (startModeButton) startModeButton.hidden = !startVisible;
     if (hint) hint.hidden = visible || startVisible || hideActivePlanHint || hidePlanModeHint || hideLiveDrawHint;
@@ -722,6 +743,7 @@ async function boot() {
     levelState.currentLevel = checkpointLevel;
     levelState.checkpointLayer = layerIndex;
     player?.setCheckpoint(layerIndex, cell.gx, cell.gy);
+    effects?.celebrate(player?.worldPos?.(), { big: false });
     resetCheckpointResources();
 
     if (drawPhysicsTest) {
@@ -1590,6 +1612,7 @@ async function boot() {
     if (liveSave) reindexLayerMetadata();
     else reindexLayerStack();
     player?.onLayerInserted(insertIndex);
+    refreshCheckpointFlags(); // boundaries shifted — re-anchor the flags
     updateLevelHud();
     if (liveSave) inkCharges = Math.max(0, inkCharges - 1);
     clearDrawingDraft();
@@ -1671,7 +1694,40 @@ async function boot() {
 
   function finishPlay() {
     setState(STATE.WIN);
+    effects?.celebrate(player?.worldPos?.(), { big: true });
     flash('Canvas complete — final WIP reached');
+  }
+
+  // Out of lives: freeze the world, show a pop-up, then restart from scratch
+  // (a full reload — same day/mode/difficulty, life pool and stack all reset).
+  let gameLost = false;
+  function gameOver() {
+    if (gameLost) return;
+    gameLost = true;
+    setState(STATE.LOST);
+    fall?.pause?.();
+    if (rig?.controls) rig.controls.enabled = false;
+    showGameOverOverlay();
+    window.setTimeout(() => window.location.reload(), 3500);
+  }
+
+  function showGameOverOverlay() {
+    if (document.getElementById('game-over')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'game-over';
+    overlay.style.cssText = [
+      'position:fixed', 'inset:0', 'z-index:40', 'display:grid', 'place-items:center',
+      'background:rgba(9,14,22,0.82)', 'pointer-events:auto',
+      "font-family:'Roboto Mono',ui-monospace,monospace", 'color:#e7ecf5',
+    ].join(';');
+    overlay.innerHTML = `
+      <div style="text-align:center;padding:26px 34px;border:1px solid rgba(255,107,107,0.6);border-radius:14px;background:rgba(16,24,36,0.96);box-shadow:0 16px 48px rgba(0,0,0,0.5);">
+        <div style="font-size:24px;font-weight:700;letter-spacing:2px;color:#ff6b6b;">OUT OF LIVES</div>
+        <div style="margin-top:10px;font-size:12px;color:#9fb0c8;">Restarting the world…</div>
+        <button id="game-over-restart" type="button" style="margin-top:18px;padding:9px 22px;border:1px solid rgba(253,224,71,0.55);border-radius:8px;background:rgba(7,62,177,0.62);color:#e7ecf5;font:700 13px 'Roboto Mono',ui-monospace,monospace;letter-spacing:0.5px;cursor:pointer;">RESTART NOW</button>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector('#game-over-restart')?.addEventListener('click', () => window.location.reload());
   }
 
   function setState(s) {

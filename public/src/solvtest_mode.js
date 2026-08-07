@@ -337,12 +337,6 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
       <span style="display:flex;align-items:center;gap:8px;"><span id="st-verdict" style="font-weight:700;font-size:10px;"></span><span id="st-chev" style="color:#9fb0c8;">▾</span></span>
     </div>
     <div id="st-body" style="margin-top:8px;">
-    <div style="${rowStyle}"><span>Mask source</span>
-      <select id="st-mask" style="background:#111a28;color:#cfd8e6;border:1px solid #33415a;border-radius:5px;padding:3px 6px;">
-        <option value="visual">visual_mask (game)</option>
-        <option value="cumulative">cumulative mask</option>
-      </select></div>
-    <div style="margin:7px 0;font-size:10px;color:#9fb0c8;">Jumps: <b style="color:#e7ecf5;">symmetric momentum, uncapped</b> — reach = 1 + run-up cells available on the platform.</div>
     <div style="${rowStyle}"><label style="display:flex;gap:6px;align-items:center;cursor:pointer;"><input id="st-adj" type="checkbox">Adjacent-only climb</label></div>
     <hr style="border:0;border-top:1px solid rgba(148,163,184,0.25);margin:10px 0;">
     <button id="st-play" type="button" style="width:100%;padding:7px;margin-bottom:6px;border:1px solid ${cssHex(GREEN)};border-radius:6px;background:rgba(105,240,174,0.14);color:${cssHex(GREEN)};font:700 12px 'Roboto Mono',ui-monospace,monospace;cursor:pointer;">▶ PLAY — drive character</button>
@@ -355,14 +349,25 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
       <span><b style="color:${cssHex(RED)}">■</b> unreachable</span>
       <span><b style="color:${cssHex(GRAY)}">■</b> empty</span>
     </label>
-    <div style="margin-top:6px;font-size:10px;color:#9fb0c8;">Yellow line = optimal jump path. Ladder (left of tower) = per-layer reach.</div>
-    <div style="margin-top:4px;font-size:10px;color:#9fb0c8;">Inspect: <b>↑/↓</b> or <b>PgUp/PgDn</b>/<b>R/F</b> pan · drag to orbit.</div>
-    <div style="margin-top:2px;font-size:10px;color:#9fb0c8;">Play: <b>↑</b> forward · <b>↓</b> back · <b>←/→</b> strafe (relative to facing) · <b>SPACE</b>+dir = jump · <b>PgUp/PgDn</b> pan.</div>
+    <button id="st-help-btn" type="button" aria-label="Legend & controls" aria-expanded="false" title="Legend & controls" style="margin-top:8px;width:26px;height:26px;padding:5px;border:1px solid rgba(56,225,255,0.35);border-radius:6px;background:rgba(16,24,36,0.9);cursor:pointer;">
+      <img src="./assets/icon-question.svg" alt="" style="display:block;width:100%;height:100%;object-fit:contain;" />
+    </button>
+    <div id="st-help" hidden>
+      <div style="margin-top:6px;font-size:10px;color:#9fb0c8;">Yellow line = optimal jump path. Ladder (left of tower) = per-layer reach.</div>
+      <div style="margin-top:4px;font-size:10px;color:#9fb0c8;">Inspect: <b>↑/↓</b> or <b>PgUp/PgDn</b>/<b>R/F</b> pan · drag to orbit.</div>
+      <div style="margin-top:2px;font-size:10px;color:#9fb0c8;">Play: <b>↑</b> forward · <b>↓</b> back · <b>←/→</b> strafe (relative to facing) · <b>SPACE</b>+dir = jump · <b>PgUp/PgDn</b> pan.</div>
+    </div>
     </div>`;
 
   const el = (id) => panel.querySelector(id);
   const verdict = el('#st-verdict');
   const metrics = el('#st-metrics');
+  // "?" toggles the legend / controls help (kept out of the default first view).
+  el('#st-help-btn').addEventListener('click', () => {
+    const help = el('#st-help');
+    help.hidden = !help.hidden;
+    el('#st-help-btn').setAttribute('aria-expanded', String(!help.hidden));
+  });
 
   // --- navigable route report (bottom-left) ---
   // The bar scrubs between SOURCE LAYERS; each position analyses that layer's
@@ -401,15 +406,15 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     <div id="rt-body">
     <input id="rt-slider" type="range" min="0" max="0" step="1" value="0"
       style="width:100%;margin:2px 0 10px;accent-color:${cssHex(CYAN)};cursor:pointer;">
+    ${section('bridge', 'PLATFORM TO BUILD', cssHex(BRIDGE))}
     ${section('best', 'BEST JUMP', cssHex(MAGENTA))}
     ${section('closest', 'CLOSEST CELL', cssHex(CYAN))}
     ${section('sim', 'JUMP SIM', cssHex(AMBER))}
-    ${section('bridge', 'BRIDGE TO BUILD', cssHex(BRIDGE))}
     <div style="margin-top:6px;font-size:10px;color:#9fb0c8;">
       <b style="color:${cssHex(CYAN)}">■</b> launch&nbsp;
       <b style="color:${cssHex(MAGENTA)}">■</b> target&nbsp;
       <b style="color:${cssHex(GREEN)}">■</b>/<b style="color:${cssHex(RED)}">■</b> lands / falls&nbsp;
-      <b style="color:${cssHex(RUNUP)}">■</b> run-up · <b style="color:${cssHex(AMBER)}">—</b> arc · <b style="color:${cssHex(BRIDGE)}">■</b> bridge
+      <b style="color:${cssHex(RUNUP)}">■</b> run-up · <b style="color:${cssHex(AMBER)}">—</b> arc · <b style="color:${cssHex(BRIDGE)}">■</b> platform
     </div>
     </div>`;
   document.body.appendChild(routePanel);
@@ -430,7 +435,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
   // checkbox toggles only the body text and the matching 3D group.
   const SECTIONS = ['best', 'closest', 'sim', 'bridge'];
   const sections = { best: true, closest: true, sim: true, bridge: true };   // checkbox = function (3D)
-  const collapsed = { best: false, closest: false, sim: false, bridge: false }; // chevron = info detail
+  const collapsed = { best: true, closest: true, sim: true, bridge: true }; // chevron = info detail (start collapsed for a clean first view)
   const AIDS = ['apex', 'vruler', 'hruler', 'reach'];
   const simAids = { apex: false, vruler: false, hruler: false, reach: false };
   function applySectionVisibility() {
@@ -468,25 +473,28 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
   const stepBtn = (id, label) => `<button id="${id}" type="button" style="min-width:20px;padding:2px 6px;border:1px solid ${cssHex(BRIDGE)};border-radius:5px;background:transparent;color:${cssHex(BRIDGE)};font:700 inherit;cursor:pointer;">${label}</button>`;
   rt('#rt-bridge').insertAdjacentHTML('beforeend', `
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.18);font-size:9px;color:#9fb0c8;">
-      <label style="display:flex;gap:4px;align-items:center;cursor:pointer;"><input type="checkbox" id="rt-bopt" checked style="accent-color:${cssHex(BRIDGE)};">optimize (run-up)</label>
-      <span style="display:flex;gap:4px;align-items:center;">width ${stepBtn('rt-bw-minus', '−')}<span id="rt-bw-val" style="min-width:30px;text-align:center;color:#e7ecf5;">1 px</span>${stepBtn('rt-bw-plus', '+')}</span>
-      <button id="rt-build" type="button" style="margin-left:auto;padding:2px 8px;border:1px solid ${cssHex(BRIDGE)};border-radius:5px;background:rgba(255,140,66,0.16);color:${cssHex(BRIDGE)};font:700 9px inherit;cursor:pointer;">BUILD ▸ solid</button>
-      <button id="rt-build-clear" type="button" style="padding:2px 8px;border:1px solid #33415a;border-radius:5px;background:transparent;color:#9fb0c8;font:inherit;cursor:pointer;">clear</button>
-    </div>
-    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:9px;color:#9fb0c8;">
-      <span>Auto-solve: bridge every blocked hop &amp; walk to the top.</span>
-      <button id="rt-flow" type="button" style="margin-left:auto;padding:2px 8px;border:1px solid ${cssHex(GREEN)};border-radius:5px;background:rgba(105,240,174,0.14);color:${cssHex(GREEN)};font:700 9px inherit;cursor:pointer;">AUTO-SOLVE ▸ flow</button>
+      <span>Auto-solve: build a platform on every blocked hop &amp; walk to the top.</span>
+      <button id="rt-flow" type="button" style="margin-left:auto;padding:3px 10px;border:1px solid ${cssHex(GREEN)};border-radius:5px;background:rgba(105,240,174,0.18);color:${cssHex(GREEN)};font:700 10px inherit;cursor:pointer;">AUTO-SOLVE ▸ flow</button>
       <button id="rt-flow-reset" type="button" style="padding:2px 8px;border:1px solid #33415a;border-radius:5px;background:transparent;color:#9fb0c8;font:inherit;cursor:pointer;">reset</button>
     </div>
     <div id="rt-flow-status" style="margin-top:4px;font-size:9px;color:#9fb0c8;"></div>
-    <div id="rt-buildreport"></div>`);
+    <div id="rt-buildreport"></div>
+    <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);font-size:9px;color:#9fb0c8;">
+      <div style="color:#66788f;">Manual: build one platform for the selected hop.</div>
+      <label style="display:flex;gap:4px;align-items:center;cursor:pointer;margin-top:5px;"><input type="checkbox" id="rt-bopt" checked style="accent-color:${cssHex(BRIDGE)};">optimize (run-up)</label>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px;">
+        <span style="display:flex;gap:4px;align-items:center;">width ${stepBtn('rt-bw-minus', '−')}<span id="rt-bw-val" style="min-width:30px;text-align:center;color:#e7ecf5;">1 px</span>${stepBtn('rt-bw-plus', '+')}</span>
+        <button id="rt-build" type="button" style="margin-left:auto;padding:2px 8px;border:1px solid ${cssHex(BRIDGE)};border-radius:5px;background:rgba(255,140,66,0.16);color:${cssHex(BRIDGE)};font:700 9px inherit;cursor:pointer;">BUILD ▸ solid</button>
+        <button id="rt-build-clear" type="button" style="padding:2px 8px;border:1px solid #33415a;border-radius:5px;background:transparent;color:#9fb0c8;font:inherit;cursor:pointer;">clear</button>
+      </div>
+    </div>`);
   rt('#rt-build').addEventListener('click', () => { buildBuiltBridge(); rt('#rt-build').textContent = builtBridge ? 'BUILT ✓' : 'BUILD ▸ solid'; });
   rt('#rt-build-clear').addEventListener('click', () => { clearBuiltBridge(); rt('#rt-build').textContent = 'BUILD ▸ solid'; });
   rt('#rt-flow').addEventListener('click', () => {
     const r = runFlow();
     rt('#rt-flow-status').innerHTML = r.solved
-      ? `<b style="color:${cssHex(GREEN)}">✓ solved</b> — built ${r.built} bridge(s); ladder shows the route.`
-      : `<b style="color:${cssHex(RED)}">✗ stuck</b> after ${r.built} bridge(s) — see the red rung.`;
+      ? `<b style="color:${cssHex(GREEN)}">✓ solved</b> — built ${r.built} platform(s); ladder shows the route.`
+      : `<b style="color:${cssHex(RED)}">✗ stuck</b> after ${r.built} platform(s) — see the red rung.`;
     rt('#rt-build').textContent = 'BUILD ▸ solid';
   });
   rt('#rt-flow-reset').addEventListener('click', () => { resetFlow(); rt('#rt-flow-status').textContent = ''; rt('#rt-build').textContent = 'BUILD ▸ solid'; });
@@ -783,7 +791,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
       const px = inLevel.reduce((s, b) => s + b.pixels, 0);
       const ch = inLevel.reduce((s, b) => s + b.charges, 0);
       const dim = inLevel.length ? '' : 'opacity:0.45;';
-      rows.push(`<div style="display:flex;justify-content:space-between;gap:8px;${dim}"><span>L${l + 1} <span style="color:#66788f;">(${lo}–${hi})</span></span><span>${px} px · ${ch} charge(s) · ${inLevel.length} bridge(s)</span></div>`);
+      rows.push(`<div style="display:flex;justify-content:space-between;gap:8px;${dim}"><span>L${l + 1} <span style="color:#66788f;">(${lo}–${hi})</span></span><span>${px} px · ${ch} charge(s) · ${inLevel.length} platform(s)</span></div>`);
     }
     box.innerHTML = `
       <div style="margin-top:8px;padding:7px 8px;border:1px solid ${cssHex(BRIDGE)}44;border-radius:6px;background:rgba(255,140,66,0.06);font-size:10px;color:#cdd7e6;">
@@ -795,7 +803,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
         <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.2);display:flex;justify-content:space-between;font-weight:700;color:#e7ecf5;">
           <span>WORLD TOTAL</span><span>${totalPixels} px · ${totalCharges} ink charge(s)</span>
         </div>
-        <div style="margin-top:3px;color:#66788f;">${buildLog.length} bridge(s) · budget ${CFG.LIVE_DRAW_CELL_LIMIT}px/charge · ~${totalCharges * CFG.LIVE_DRAW_TIME}s draw time</div>
+        <div style="margin-top:3px;color:#66788f;">${buildLog.length} platform(s) · budget ${CFG.LIVE_DRAW_CELL_LIMIT}px/charge · ~${totalCharges * CFG.LIVE_DRAW_TIME}s draw time</div>
       </div>`;
   }
 
@@ -834,7 +842,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
         `Layer ${from} → Layer ${to} — reachable ✓${skipNote}\nlands on platform cell (${h.target.gx}, ${h.target.gy}).`,
         `Launch cell (${h.source.gx}, ${h.source.gy}), run ${h.momentum} cell(s) ${dirName(dx, dy)}.`,
         `run ${h.momentum}, jump ${h.distance} cell(s) ${dirName(dx, dy)}\n${heightLine(h.rise, h.apex, h.momentum)}\n${distLine(h.distance, h.momentum, dx !== 0 ? 'X' : 'Z')}\n${apexCellText(src, tgt, apexAbove)}\n→ lands on cell (${h.target.gx}, ${h.target.gy}) — ON platform ${to} ✓`,
-        'No bridge needed — reachable ✓',
+        'No platform needed — reachable ✓',
       );
       addMarker('closest', src, CYAN, 1.6);
       for (let k = 1; k <= h.momentum; k++) addMarker('closest', cellToWorld(h.source.gx - dx * k, h.source.gy - dy * k, srcY + cellW * 0.6), RUNUP, 0.9);
@@ -1009,7 +1017,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
 
 
   function solve(preserveLayer = false) {
-    ctrl.maskSource = el('#st-mask').value;
+    // Mask source is fixed to the game's visual_mask (ctrl.maskSource = 'visual').
     ctrl.adjacentOnly = el('#st-adj').checked;
     showLadder = el('#st-ladder') ? el('#st-ladder').checked : true;
 
@@ -1030,8 +1038,8 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     metrics.textContent = [
       `layers reached : ${report.reachedLayerCount}/${report.layers}`,
       `optimal hops   : ${report.hops}`,
-      `ink charges    : ${t.inkCharges}   (forced bridges)`,
-      `bridge pixels  : ${t.bridgePixelsMax} max/bridge`,
+      `ink charges    : ${t.inkCharges}   (forced platforms)`,
+      `platform pixels: ${t.bridgePixelsMax} max/platform`,
       `lives (est.)   : ${t.suggestedLives}`,
       d ? `jump dist      : min ${d.min} · p50 ${d.p50} · p90 ${d.p90} · max ${d.max}` : 'jump dist      : —',
       `— pixels/lives are first-order; tune here —`,

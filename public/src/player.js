@@ -6,31 +6,38 @@ import { CFG } from './config.js?checkpoint-1';
 function makeCharacter(u) {
   const group = new THREE.Group();
   const h = u * 0.9;
+  const CHAR_GREEN = 0x2fbf5b; // whole body + head are green…
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(u * 0.5, h, u * 0.5),
-    new THREE.MeshBasicMaterial({ color: CFG.ACCENT }),
+    new THREE.MeshBasicMaterial({ color: CHAR_GREEN }),
   );
   body.position.y = h / 2;
   const head = new THREE.Mesh(
     new THREE.BoxGeometry(u * 0.42, u * 0.42, u * 0.42),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    new THREE.MeshBasicMaterial({ color: CHAR_GREEN }),
   );
   head.position.y = h + u * 0.21;
-  // The character's local +Z face is the eyes/front side. This tiny visor is
-  // intentionally simple but makes facing changes readable in TEST mode.
+  // …and only the local +Z FRONT carries a white face plate, so which way the
+  // character is looking reads instantly (the white face points where it faces).
+  const face = new THREE.Mesh(
+    new THREE.BoxGeometry(u * 0.34, u * 0.34, u * 0.06),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  );
+  face.position.set(0, h + u * 0.21, u * 0.22);
+  // Dark eyes sit on the white face for extra facing clarity.
   const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x1e2735 });
-  const eyeGeometry = new THREE.BoxGeometry(u * 0.08, u * 0.08, u * 0.025);
+  const eyeGeometry = new THREE.BoxGeometry(u * 0.07, u * 0.09, u * 0.03);
   const leftEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
-  leftEye.position.set(-u * 0.1, h + u * 0.25, u * 0.215);
+  leftEye.position.set(-u * 0.08, h + u * 0.25, u * 0.25);
   const rightEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
-  rightEye.position.set(u * 0.1, h + u * 0.25, u * 0.215);
+  rightEye.position.set(u * 0.08, h + u * 0.25, u * 0.25);
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(u * 0.7, u * 0.7),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.01;
-  group.add(shadow, body, head, leftEye, rightEye);
+  group.add(shadow, body, head, face, leftEye, rightEye);
   return group;
 }
 
