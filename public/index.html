@@ -443,6 +443,15 @@
         <details class="help-section" open>
           <summary>SET UP</summary>
           <div class="camera-setup">
+            <span class="camera-setup-label">Difficulty</span>
+            <div class="camera-options" role="group" aria-label="Difficulty setup">
+              <button id="difficulty-easy" type="button" data-difficulty="easy" aria-pressed="false">EASY</button>
+              <button id="difficulty-normal" type="button" data-difficulty="normal" aria-pressed="true">NORMAL</button>
+              <button id="difficulty-hard" type="button" data-difficulty="hard" aria-pressed="false">HARD</button>
+            </div>
+            <div id="difficulty-description" class="camera-description" aria-live="polite"></div>
+          </div>
+          <div class="camera-setup">
             <span class="camera-setup-label">Camera</span>
             <div class="camera-options" role="group" aria-label="Camera setup">
               <button id="camera-mode-free" type="button" data-camera-mode="free" aria-pressed="false">FREE ORBIT + ZOOM</button>

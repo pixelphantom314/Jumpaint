@@ -5,7 +5,26 @@
 // Falling islands + crush/fall death + win are next (Days 2-3) — see README.
 
 import * as THREE from 'three';
-import { CFG } from './config.js?checkpoint-1';
+import { CFG, DIFFICULTIES, DEFAULT_DIFFICULTY, DIFFICULTY_KEYS } from './config.js?checkpoint-1';
+
+const DIFFICULTY_STORAGE_KEY = 'canvas-collapse.difficulty';
+function readStoredDifficulty() {
+  try {
+    const t = window.localStorage.getItem(DIFFICULTY_STORAGE_KEY);
+    return DIFFICULTIES[t] ? t : DEFAULT_DIFFICULTY;
+  } catch {
+    return DEFAULT_DIFFICULTY;
+  }
+}
+// Overwrite the tunables in CFG from a difficulty preset. CFG is read live by
+// the gameplay consumers (draw limits, fall duration, plan/ink timers) and at
+// creation time for the player's lives / ink charges, so this must run BEFORE
+// createPlayer for lives to take, and callers refresh already-captured state.
+function applyDifficultyToCFG(tier) {
+  const preset = DIFFICULTIES[tier] || DIFFICULTIES[DEFAULT_DIFFICULTY];
+  for (const key of DIFFICULTY_KEYS) if (preset[key] != null) CFG[key] = preset[key];
+  return preset;
+}
 import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack, buildDrawnLayer } from './world.js?paint-1';
 import { createCameraRig, applyFrustum, setIso, setFlat, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
 import { loadDay } from './data.js';
@@ -49,6 +68,11 @@ async function boot() {
   const drawPhysicsTest = mode === 'drawtest';
   const liveDraw = mode === 'livedraw';
   const characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
+  // Apply the chosen difficulty into CFG before the world/player are built, so
+  // lives, ink charges, plan pixels and fall speed all take from the preset.
+  // Solvtest keeps the raw CFG so its Build Report stays a stable reference.
+  let difficulty = readStoredDifficulty();
+  if (!solvtest) applyDifficultyToCFG(difficulty);
   let introTourActive = introTourRequested;
   let introTourStep = 0;
   let introTourElapsed = 0;
@@ -148,6 +172,8 @@ async function boot() {
   const cameraModeFreeButton = document.getElementById('camera-mode-free');
   const cameraModeFixedButton = document.getElementById('camera-mode-fixed');
   const cameraDescription = document.getElementById('camera-description');
+  const difficultyButtons = [...document.querySelectorAll('[data-difficulty]')];
+  const difficultyDescription = document.getElementById('difficulty-description');
   const DRAW_DEFAULT_COLORS = ['#fde047', '#073eb1', '#69b6a4', '#e42133'];
   const drawing = {
     active: false,
@@ -481,6 +507,7 @@ async function boot() {
     startKeysHelpButton?.addEventListener('click', () => setKeysHelpOpen(true));
     cameraModeFreeButton?.addEventListener('click', () => selectGameplayCamera('free'));
     cameraModeFixedButton?.addEventListener('click', () => selectGameplayCamera('fixed'));
+    difficultyButtons.forEach((b) => b.addEventListener('click', () => selectDifficulty(b.dataset.difficulty)));
     startKeysHelpClose?.addEventListener('click', () => setKeysHelpOpen(false));
     startKeysHelpOverlay?.addEventListener('click', (e) => {
       if (e.target === startKeysHelpOverlay) setKeysHelpOpen(false);
@@ -493,7 +520,51 @@ async function boot() {
     });
     syncCameraSetup();
     syncCameraKeyRows();
+    syncDifficultySetup();
     syncIntroModeChoice();
+  }
+
+  // Difficulty: mirror the camera-setup pattern. Persist the choice, re-apply it
+  // into CFG, and refresh the values already captured at boot (player lives/max
+  // and the live-draw charge count) so the change takes effect without a reload.
+  function selectDifficulty(tier) {
+    if (!DIFFICULTIES[tier]) return;
+    difficulty = tier;
+    try {
+      window.localStorage.setItem(DIFFICULTY_STORAGE_KEY, tier);
+    } catch {
+      // Difficulty still applies this session where storage is blocked.
+    }
+    if (!solvtest) {
+      applyDifficultyToCFG(tier);
+      if (player) {
+        player.state.maxLives = CFG.MAX_LIVES;
+        // A setup change resets the run's life pool (difficulty is picked before
+        // playing); never leave lives above the new cap.
+        player.state.lives = Math.min(player.state.lives ?? CFG.MAX_LIVES, CFG.MAX_LIVES);
+        if (state !== STATE.PLAY) player.state.lives = CFG.MAX_LIVES;
+      }
+      if (liveDraw && !inkActive) inkCharges = CFG.LIVE_DRAW_CHARGES;
+      syncDrawingControls();
+      updateLevelHud();
+    }
+    syncDifficultySetup();
+  }
+
+  function syncDifficultySetup() {
+    difficultyButtons.forEach((button) => {
+      const selected = button.dataset.difficulty === difficulty;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    if (difficultyDescription) {
+      const p = DIFFICULTIES[difficulty] || DIFFICULTIES[DEFAULT_DIFFICULTY];
+      const liveTotal = p.LIVE_DRAW_CHARGES * p.LIVE_DRAW_CELL_LIMIT;
+      difficultyDescription.innerHTML = `${p.blurb}<br>`
+        + `Lives ${p.MAX_LIVES} · fall ${(p.FALL_DURATION / 1000).toFixed(0)}s/layer`
+        + `<br>Plan: ${p.PLAN_DRAW_CELL_LIMIT}px budget · ${p.PLAN_TIME}s to plan`
+        + `<br>Live Draw: ${p.LIVE_DRAW_CHARGES} ink charges (${p.LIVE_DRAW_CELL_LIMIT}px each, ${liveTotal}px total) · ${p.LIVE_DRAW_TIME}s/pause`;
+    }
   }
 
   function selectGameplayCamera(mode) {
@@ -570,6 +641,10 @@ async function boot() {
     setFreeCharacterCamera();
     planningActive = true;
     setTimer(planningLeft);
+    // Re-sync AFTER activation: the earlier syncDrawingControls() ran while
+    // planningActive was still false, so the draw toolbox needs this pass to
+    // appear now that the timed Plan Stage is live.
+    syncDrawingControls();
     syncStartButton();
     syncIntroModeChoice();
   }
@@ -640,7 +715,9 @@ async function boot() {
     const layer = world.layers[layerIndex];
     if (!layer || layer.landed || layer.mesh.position.y <= CFG.GROUND_Y + 0.001) return;
 
-    const cell = player?.getCell?.();
+    // Anchor the checkpoint at the CENTER of this platform's largest island
+    // (a stable, reachable respawn) rather than the exact cell you landed on.
+    const cell = player?.platformCenterCell?.(layerIndex) || player?.getCell?.();
     if (!cell) return;
     levelState.currentLevel = checkpointLevel;
     levelState.checkpointLayer = layerIndex;

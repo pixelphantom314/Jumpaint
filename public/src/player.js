@@ -577,6 +577,9 @@ export function createPlayer(world, hooks = {}) {
       lastFeetY = group.position.y;
     },
     getCell() { return { gx: state.cx, gy: state.cy }; },
+    // Center cell of a platform's largest island — where a checkpoint respawn
+    // should land (a stable, reachable spot vs. the exact landing cell).
+    platformCenterCell(layerIndex) { return findLargestIslandCenter(layers[layerIndex]); },
     setCheckpoint(layerIndex, gx = state.cx, gy = state.cy) {
       checkpoint = { layer: layerIndex, gx, gy };
     },

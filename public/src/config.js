@@ -76,5 +76,52 @@ export const CFG = {
   START_DAY: 1086,
 };
 
+// --- difficulty presets (Controls › SET UP) ---------------------------------
+// Tuned against the Solvability_Test Build Report for Day 1086: the world needs
+// ~355 drawable pixels and 21 bridges (ink charges) to be fully solvable. All
+// three tiers stay SOLVABLE, tightening the margin each step:
+//   • total plan pixels  ≥ 355   (Plan mode budget)
+//   • ink charges        ≥ 21    (Live Draw budget; the binding constraint)
+//   • per-charge pixels kept generous so any single bridge still fits in one pause
+// Lives, fall speed and the plan / ink timers shrink alongside.
+export const DIFFICULTIES = {
+  easy: {
+    label: 'EASY', blurb: 'Roomy — ~2.5× the pixels/charges needed, slow fall, long timers.',
+    MAX_LIVES: 30,
+    PLAN_DRAW_CELL_LIMIT: 900,   // total plan-mode pixel budget
+    LIVE_DRAW_CHARGES: 40,       // emergency-ink pauses
+    LIVE_DRAW_CELL_LIMIT: 100,   // pixels per pause (covers any single bridge)
+    FALL_DURATION: 52000, FALL_INTERVAL: 2200,
+    PLAN_TIME: 600,              // planning seconds per level
+    LIVE_DRAW_TIME: 60,          // seconds per emergency-ink pause
+  },
+  normal: {
+    label: 'NORMAL', blurb: 'Balanced — ~1.5× the minimum, medium fall and timers.',
+    MAX_LIVES: 18,
+    PLAN_DRAW_CELL_LIMIT: 550,
+    LIVE_DRAW_CHARGES: 28,
+    LIVE_DRAW_CELL_LIMIT: 80,
+    FALL_DURATION: 38000, FALL_INTERVAL: 1500,
+    PLAN_TIME: 420,
+    LIVE_DRAW_TIME: 45,
+  },
+  hard: {
+    label: 'HARD', blurb: 'Barely enough — just above the 355px / 21-charge minimum, fast fall, short timers.',
+    MAX_LIVES: 8,
+    PLAN_DRAW_CELL_LIMIT: 400,   // only ~13% over the 355px minimum
+    LIVE_DRAW_CHARGES: 22,       // only one spare bridge over the 21 needed
+    LIVE_DRAW_CELL_LIMIT: 60,
+    FALL_DURATION: 24000, FALL_INTERVAL: 1100,
+    PLAN_TIME: 240,
+    LIVE_DRAW_TIME: 30,
+  },
+};
+export const DEFAULT_DIFFICULTY = 'normal';
+// Keys DIFFICULTIES entries write into CFG when a tier is applied.
+export const DIFFICULTY_KEYS = [
+  'MAX_LIVES', 'PLAN_DRAW_CELL_LIMIT', 'LIVE_DRAW_CHARGES', 'LIVE_DRAW_CELL_LIMIT',
+  'FALL_DURATION', 'FALL_INTERVAL', 'PLAN_TIME', 'LIVE_DRAW_TIME',
+];
+
 // Derived
 export const CELL_W = CFG.PLANE_W / CFG.GRID_N;

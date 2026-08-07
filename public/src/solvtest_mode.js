@@ -18,6 +18,7 @@ import { analyzeSolvability, analyzeTransition } from './solvability_test.js';
 
 const GREEN = 0x69f0ae;
 const RED = 0xff6b6b;
+const BLUE = 0x4aa3ff;   // "optional" — a layer the winning path skips over
 const GRAY = 0x55627a;
 const YELLOW = 0xfde047;
 const CYAN = 0x38e1ff;   // source / launch cell
@@ -32,6 +33,13 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
   // Tag each real day layer with its source index so solverWorld can still
   // apply the visual/cumulative mask toggle after a bridge is spliced in.
   layers.forEach((l, i) => { l.dayIndex = i; });
+  const dayLayerCount = layers.length; // before any bridges are spliced in
+
+  // Levels: LEVEL_CHECKPOINT_LAYERS splits the day layers into sections (+final).
+  const CHECKPOINTS = CFG.LEVEL_CHECKPOINT_LAYERS || [];
+  const levelCount = CHECKPOINTS.length + 1;
+  const levelOf = (dayIndex) => { let l = 0; for (const c of CHECKPOINTS) if (dayIndex >= c) l += 1; return l; };
+  const levelRange = (l) => [l === 0 ? 0 : CHECKPOINTS[l - 1], l < CHECKPOINTS.length ? CHECKPOINTS[l] - 1 : dayLayerCount - 1];
   const cellW = CFG.PLANE_W / grid;
   const half = CFG.PLANE_W / 2;
 
@@ -259,8 +267,14 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     const last = layers.length - 1;
     for (let i = 0; i < layers.length; i++) {
       const solid = world.layers[i].mask.includes('1');
+      // After an AUTO-SOLVE run the ladder shows the walked path: green (on the
+      // winning route / bridged), blue (optional, skipped), red (stuck).
+      const fc = flowActive ? flowColor.get(layers[i]) : null;
       let color;
-      if (!solid) color = GRAY;                                  // empty layer
+      if (fc === 'green') color = GREEN;
+      else if (fc === 'blue') color = BLUE;
+      else if (fc === 'red') color = RED;
+      else if (!solid) color = GRAY;                             // empty layer
       else if (i === last) color = GREEN;                        // goal — nothing to climb to
       else color = analyzeTransition(world, CFG, caps, i).success ? GREEN : RED;
       const m = new THREE.Mesh(cube, new THREE.MeshBasicMaterial({ color }));
@@ -329,7 +343,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
         <option value="cumulative">cumulative mask</option>
       </select></div>
     <div style="margin:7px 0;font-size:10px;color:#9fb0c8;">Jumps: <b style="color:#e7ecf5;">symmetric momentum, uncapped</b> — reach = 1 + run-up cells available on the platform.</div>
-    <div style="${rowStyle}"><label style="display:flex;gap:6px;align-items:center;cursor:pointer;"><input id="st-adj" type="checkbox" checked>Adjacent-only climb</label></div>
+    <div style="${rowStyle}"><label style="display:flex;gap:6px;align-items:center;cursor:pointer;"><input id="st-adj" type="checkbox">Adjacent-only climb</label></div>
     <hr style="border:0;border-top:1px solid rgba(148,163,184,0.25);margin:10px 0;">
     <button id="st-play" type="button" style="width:100%;padding:7px;margin-bottom:6px;border:1px solid ${cssHex(GREEN)};border-radius:6px;background:rgba(105,240,174,0.14);color:${cssHex(GREEN)};font:700 12px 'Roboto Mono',ui-monospace,monospace;cursor:pointer;">▶ PLAY — drive character</button>
     <div id="st-char" style="min-height:15px;color:${cssHex(GREEN)};margin-bottom:8px;"></div>
@@ -337,6 +351,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     <label style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:10px;color:#9fb0c8;cursor:pointer;">
       <span style="display:flex;gap:5px;align-items:center;"><input type="checkbox" id="st-ladder" checked style="accent-color:${cssHex(GREEN)};">ladder</span>
       <span><b style="color:${cssHex(GREEN)}">■</b> reachable</span>
+      <span><b style="color:${cssHex(BLUE)}">■</b> optional</span>
       <span><b style="color:${cssHex(RED)}">■</b> unreachable</span>
       <span><b style="color:${cssHex(GRAY)}">■</b> empty</span>
     </label>
@@ -446,28 +461,47 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
   }
 
   // Bridge width control (auto-built platform, no manual drawing).
+  const BRIDGE_WIDTH_MIN = 1;
+  const BRIDGE_WIDTH_MAX = 8;
   let bridgeWidth = 1;
-  const bwBtn = (w) => `<button id="rt-bw-${w}" type="button" style="min-width:26px;padding:2px 6px;border:1px solid ${cssHex(BRIDGE)};border-radius:5px;background:transparent;color:${cssHex(BRIDGE)};font:inherit;cursor:pointer;">×${w}</button>`;
+  let bridgeOptimize = true; // only a run-up pad + leap, vs a full walkway
+  const stepBtn = (id, label) => `<button id="${id}" type="button" style="min-width:20px;padding:2px 6px;border:1px solid ${cssHex(BRIDGE)};border-radius:5px;background:transparent;color:${cssHex(BRIDGE)};font:700 inherit;cursor:pointer;">${label}</button>`;
   rt('#rt-bridge').insertAdjacentHTML('beforeend', `
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.18);font-size:9px;color:#9fb0c8;">
-      width ${[1, 2, 3].map(bwBtn).join('')}
+      <label style="display:flex;gap:4px;align-items:center;cursor:pointer;"><input type="checkbox" id="rt-bopt" checked style="accent-color:${cssHex(BRIDGE)};">optimize (run-up)</label>
+      <span style="display:flex;gap:4px;align-items:center;">width ${stepBtn('rt-bw-minus', '−')}<span id="rt-bw-val" style="min-width:30px;text-align:center;color:#e7ecf5;">1 px</span>${stepBtn('rt-bw-plus', '+')}</span>
       <button id="rt-build" type="button" style="margin-left:auto;padding:2px 8px;border:1px solid ${cssHex(BRIDGE)};border-radius:5px;background:rgba(255,140,66,0.16);color:${cssHex(BRIDGE)};font:700 9px inherit;cursor:pointer;">BUILD ▸ solid</button>
       <button id="rt-build-clear" type="button" style="padding:2px 8px;border:1px solid #33415a;border-radius:5px;background:transparent;color:#9fb0c8;font:inherit;cursor:pointer;">clear</button>
-    </div>`);
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:9px;color:#9fb0c8;">
+      <span>Auto-solve: bridge every blocked hop &amp; walk to the top.</span>
+      <button id="rt-flow" type="button" style="margin-left:auto;padding:2px 8px;border:1px solid ${cssHex(GREEN)};border-radius:5px;background:rgba(105,240,174,0.14);color:${cssHex(GREEN)};font:700 9px inherit;cursor:pointer;">AUTO-SOLVE ▸ flow</button>
+      <button id="rt-flow-reset" type="button" style="padding:2px 8px;border:1px solid #33415a;border-radius:5px;background:transparent;color:#9fb0c8;font:inherit;cursor:pointer;">reset</button>
+    </div>
+    <div id="rt-flow-status" style="margin-top:4px;font-size:9px;color:#9fb0c8;"></div>
+    <div id="rt-buildreport"></div>`);
   rt('#rt-build').addEventListener('click', () => { buildBuiltBridge(); rt('#rt-build').textContent = builtBridge ? 'BUILT ✓' : 'BUILD ▸ solid'; });
   rt('#rt-build-clear').addEventListener('click', () => { clearBuiltBridge(); rt('#rt-build').textContent = 'BUILD ▸ solid'; });
-  function applyBridgeWidthButtons() {
-    for (const w of [1, 2, 3]) {
-      const b = rt(`#rt-bw-${w}`);
-      const on = w === bridgeWidth;
-      b.style.background = on ? 'rgba(255,140,66,0.22)' : 'transparent';
-      b.style.fontWeight = on ? '700' : '400';
-    }
+  rt('#rt-flow').addEventListener('click', () => {
+    const r = runFlow();
+    rt('#rt-flow-status').innerHTML = r.solved
+      ? `<b style="color:${cssHex(GREEN)}">✓ solved</b> — built ${r.built} bridge(s); ladder shows the route.`
+      : `<b style="color:${cssHex(RED)}">✗ stuck</b> after ${r.built} bridge(s) — see the red rung.`;
+    rt('#rt-build').textContent = 'BUILD ▸ solid';
+  });
+  rt('#rt-flow-reset').addEventListener('click', () => { resetFlow(); rt('#rt-flow-status').textContent = ''; rt('#rt-build').textContent = 'BUILD ▸ solid'; });
+  function setBridgeWidth(w) {
+    bridgeWidth = Math.max(BRIDGE_WIDTH_MIN, Math.min(BRIDGE_WIDTH_MAX, w));
+    rt('#rt-bw-val').textContent = `${bridgeWidth} px`;
+    rt('#rt-bw-minus').disabled = bridgeWidth <= BRIDGE_WIDTH_MIN;
+    rt('#rt-bw-plus').disabled = bridgeWidth >= BRIDGE_WIDTH_MAX;
+    selectLayer(route.layer);
   }
-  for (const w of [1, 2, 3]) {
-    rt(`#rt-bw-${w}`).addEventListener('click', () => { bridgeWidth = w; applyBridgeWidthButtons(); selectLayer(route.layer); });
-  }
-  applyBridgeWidthButtons();
+  rt('#rt-bw-minus').addEventListener('click', () => setBridgeWidth(bridgeWidth - 1));
+  rt('#rt-bw-plus').addEventListener('click', () => setBridgeWidth(bridgeWidth + 1));
+  rt('#rt-bopt').addEventListener('change', (e) => { bridgeOptimize = e.target.checked; selectLayer(route.layer); });
+  rt('#rt-bw-val').textContent = `${bridgeWidth} px`;
+  rt('#rt-bw-minus').disabled = true;
 
   // Point the slider at N steps (0..max). Disabled + dimmed when there is only
   // one step, so a single-step (blocked) state never looks draggable-but-dead.
@@ -493,14 +527,17 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     rt('#rt-bridge-body').textContent = bridge;
   }
 
-  // L-corridor footprint from a→b (both inclusive), widened to `width` cells
-  // (perpendicular to the local run). This is the platform's cell mask.
-  function bridgeFootprint(a, b, width) {
+  // L-corridor path of cells from a→b (both inclusive).
+  function bridgePath(a, b) {
     const path = [{ gx: a.gx, gy: a.gy }];
     let x = a.gx; let y = a.gy;
     const sx = Math.sign(b.gx - x); const sy = Math.sign(b.gy - y);
     while (x !== b.gx) { x += sx; path.push({ gx: x, gy: y }); }
     while (y !== b.gy) { y += sy; path.push({ gx: x, gy: y }); }
+    return path;
+  }
+  // Widen a path to `width` cells perpendicular to the local run.
+  function widenPath(path, width) {
     const seen = new Set(); const out = [];
     const push = (gx, gy) => {
       const k = `${gx},${gy}`;
@@ -516,30 +553,38 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     return out;
   }
 
-  // Bridge = a NEW drawn layer inserted at the MIDPOINT height between the two
-  // layers (per the game mechanic: a saved platform is its own inserted layer).
-  // It splits the blocked rise into two hops and gives horizontal repositioning
-  // room. `width` scales the platform's cell footprint (x1/x2/x3), so pixels/
-  // charges/time scale with it. Drawn at bridgeY.
-  function buildBridge(srcY, tgtY, launch, target, width) {
-    const bridgeY = (srcY + tgtY) / 2;
-    // Exclude the launch/target cells: a bridge cell directly above the launch
-    // (or the last hop's start) would be clipped by the character's head on
-    // takeoff. The character arcs onto the first OFFSET cell instead.
-    const cells = bridgeFootprint(launch, target, width).filter((c) =>
-      !(c.gx === launch.gx && c.gy === launch.gy) && !(c.gx === target.gx && c.gy === target.gy));
+  // Catch-the-jump bridge: a NEW drawn layer at the slot one gap above the source
+  // (where it lands after splicing), so the best jump lands on it. It runs from
+  // the catch (start = best-jump landing) toward the target; the target cell is
+  // excluded (next real layer).
+  //   optimize=false → a solid walkway the whole residual (character walks it).
+  //   optimize=true  → only a RUN-UP pad of ceil(R/2)+1 cells; the character runs
+  //                    up and LEAPS the remaining floor(R/2) onto the target
+  //                    (run-up length = jump distance, symmetric). ~half the ink.
+  // Pure geometry of a catch-jump bridge — no meshes. Shared by the preview
+  // (buildBridge) and the auto-solve flow (which only needs the cells to splice).
+  function bridgeGeometry(srcY, start, target, width, optimize) {
+    const bridgeY = srcY + CFG.LAYER_GAP;
+    const full = bridgePath(start, target).filter((c) => !(c.gx === target.gx && c.gy === target.gy));
+    const residual = full.length;
+    const runupLen = optimize ? Math.min(residual, Math.ceil(residual / 2) + 1) : residual;
+    const jumpCells = Math.max(0, residual - Math.max(0, runupLen - 1));
+    const cells = widenPath(full.slice(0, runupLen), width);
     const pixels = cells.length;
     const charges = Math.max(1, Math.ceil(pixels / CFG.LIVE_DRAW_CELL_LIMIT));
     const seconds = charges * CFG.LIVE_DRAW_TIME;
-    const halfRise = (tgtY - srcY) / 2;
-    const standingHop = halfRise <= baseRise + 1e-6; // each hop clears with no run-up?
+    return { pixels, charges, seconds, bridgeY, cells, residual, runupLen, jumpCells };
+  }
+  function buildBridge(srcY, start, target, width, optimize) {
+    const info = bridgeGeometry(srcY, start, target, width, optimize);
+    const { bridgeY, cells } = info;
     const geo = new THREE.BoxGeometry(cellW * 0.92, cellW * 0.28, cellW * 0.92);
     cells.forEach((c) => {
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: BRIDGE, transparent: true, opacity: 0.85 }));
       m.position.copy(cellToWorld(c.gx, c.gy, bridgeY + cellW * 0.2));
       secGroups.bridge.add(m);
     });
-    return { pixels, charges, seconds, halfRise, standingHop, bridgeY, cells };
+    return info;
   }
 
   // --- BUILD: turn the previewed bridge into a REAL solid drawn layer, using the
@@ -567,38 +612,191 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     }
   }
 
-  function clearBuiltBridge() {
-    if (!builtBridge) return;
-    setPlayable(false);
-    const idx = layers.indexOf(builtBridge);
-    if (idx >= 0) layers.splice(idx, 1);
-    [builtBridge.mesh, builtBridge.side, builtBridge.bottom].forEach((m) => {
+  function disposeLayerMeshes(layer) {
+    [layer.mesh, layer.tileMesh, layer.side, layer.bottom].forEach((m) => {
       if (!m) return;
       scene.remove(m); m.geometry?.dispose?.();
       if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose()); else m.material?.dispose?.();
     });
-    builtBridge = null;
-    respaceStack();
-    solve(); // reachability without the bridge
   }
 
-  // Commit the previewed bridge as a REAL layer: same gameplay mechanic
-  // (buildDrawnLayer), SPLICED at insertIndex, then re-space the stack and
-  // re-run reachability so the bridge is a genuine new layer everywhere.
-  function buildBuiltBridge() {
-    if (!lastBridge) return;
-    setPlayable(false);
-    clearBuiltBridge();
+  // Splice a drawn bridge (same gameplay mechanic as buildDrawnLayer) into the
+  // stack at insertIndex, re-space, and return the new layer. No solve() here so
+  // callers can splice many bridges (the flow) before a single re-solve.
+  function spliceBridgeLayer(cellList, insertIndex) {
     const cells = new Map();
-    lastBridge.cells.forEach((c) => cells.set(c.gy * grid + c.gx, cssHex(BRIDGE)));
-    const insertIndex = Math.max(1, Math.min(layers.length, lastBridge.insertIndex));
+    cellList.forEach((c) => cells.set(c.gy * grid + c.gx, cssHex(BRIDGE)));
+    insertIndex = Math.max(1, Math.min(layers.length, insertIndex));
     const slotY = CFG.GROUND_Y + (insertIndex + 1) * CFG.LAYER_GAP;
     const layer = buildDrawnLayer(world, { index: insertIndex, y: slotY, grid, cells });
     layer.builtBridge = true;
     layers.splice(insertIndex, 0, layer);
     respaceStack();
-    builtBridge = layer;
-    solve(); // reachability re-run WITH the bridge as a new layer
+    return layer;
+  }
+
+  function clearBuiltBridge() {
+    if (!builtBridge) return;
+    setPlayable(false);
+    const idx = layers.indexOf(builtBridge);
+    if (idx >= 0) layers.splice(idx, 1);
+    disposeLayerMeshes(builtBridge);
+    builtBridge = null;
+    respaceStack();
+    solve(true); // reachability without the bridge; keep the current layer in view
+  }
+
+  // Commit the previewed bridge as a REAL layer, then re-run reachability so the
+  // bridge is a genuine new layer everywhere.
+  function buildBuiltBridge() {
+    if (!lastBridge) return;
+    setPlayable(false);
+    clearBuiltBridge();
+    builtBridge = spliceBridgeLayer(lastBridge.cells, lastBridge.insertIndex);
+    solve(true); // reachability re-run WITH the bridge; keep the current layer in view
+  }
+
+  // ---- AUTO-SOLVE FLOW -------------------------------------------------------
+  // Walk the stack from layer 0. At each frontier the solver reports the first
+  // reachable higher layer (skips allowed when Adjacent-only is off):
+  //   • reachable  i → i+n : mark i GREEN, mark every skipped layer i+1..i+n-1
+  //                          BLUE ("optional"), advance the frontier to i+n.
+  //   • blocked            : auto-build the optimized bridge above i (real splice,
+  //                          same mechanic as a manual BUILD), mark i GREEN, step
+  //                          onto the bridge, and re-solve from there.
+  // Colours are keyed by layer OBJECT (indices shift as bridges splice in) and
+  // read back by drawLadder.
+  let flowColor = new Map();   // layer object -> 'green' | 'blue' | 'red' | 'gray'
+  let flowActive = false;
+  const autoBuilt = [];        // bridges the flow spliced in (for reset)
+
+  function bridgeInfoFor(tr, from, optimize) {
+    const ba = tr.bestApproach;
+    if (!ba) return null;
+    const g = bridgeGeometry(layerY(from), ba.sim.landing, ba.target, bridgeWidth, optimize);
+    return g.cells.length ? { cells: g.cells, insertIndex: from + 1 } : null;
+  }
+  // Splice a bridge for a blocked transition and return the new layer if it
+  // actually unlocks progress (checked from the bridge). Tries the optimized
+  // run-up pad first, then a full walkway (guaranteed 1-cell hop onto target)
+  // when the optimized pad's run-up is cut by a bend. Null if neither works.
+  function autoBridge(tr, from) {
+    for (const optimize of (bridgeOptimize ? [true, false] : [false])) {
+      const info = bridgeInfoFor(tr, from, optimize);
+      if (!info) continue;
+      const layer = spliceBridgeLayer(info.cells, info.insertIndex);
+      const chk = analyzeTransition(solverWorld(), CFG, capsObj(), from + 1);
+      if (chk.success || chk.isLast) {
+        layer.buildPixels = info.cells.length;
+        layer.buildCharges = Math.max(1, Math.ceil(info.cells.length / CFG.LIVE_DRAW_CELL_LIMIT));
+        layer.buildMode = optimize ? 'pad' : 'walkway';
+        return layer;
+      }
+      // didn't help — remove it and try the next strategy
+      const idx = layers.indexOf(layer);
+      if (idx >= 0) layers.splice(idx, 1);
+      disposeLayerMeshes(layer);
+      respaceStack();
+    }
+    return null;
+  }
+
+  function clearFlowBridges() {
+    const toRemove = [...autoBuilt];
+    if (builtBridge) toRemove.push(builtBridge);
+    for (const layer of toRemove) {
+      const idx = layers.indexOf(layer);
+      if (idx >= 0) layers.splice(idx, 1);
+      disposeLayerMeshes(layer);
+    }
+    autoBuilt.length = 0;
+    builtBridge = null;
+    respaceStack();
+  }
+
+  let buildLog = [];   // per-bridge: { baseDayIndex, level, atLayer, pixels, charges, mode }
+
+  function runFlow() {
+    setPlayable(false);
+    clearFlowBridges();
+    flowColor = new Map();
+    flowActive = true;
+    buildLog = [];
+    let frontier = 0;
+    let built = 0;
+    const maxIter = layers.length * 4 + 40;
+    let guard = 0;
+    while (frontier < layers.length - 1 && guard++ < maxIter) {
+      const src = layers[frontier];
+      const tr = analyzeTransition(solverWorld(), CFG, capsObj(), frontier);
+      if (tr.isLast) break;
+      if (tr.empty) { if (!flowColor.has(src)) flowColor.set(src, 'gray'); frontier += 1; continue; }
+      if (tr.success) {
+        flowColor.set(src, 'green');
+        for (let k = frontier + 1; k < tr.toLayer; k++) if (!flowColor.has(layers[k])) flowColor.set(layers[k], 'blue');
+        frontier = tr.toLayer;
+      } else {
+        const layer = autoBridge(tr, frontier);
+        if (!layer) { flowColor.set(src, 'red'); break; } // no bridge unlocks it — stuck
+        // Attribute the bridge to the original day layer it climbs from (a bridge
+        // stacked on a bridge inherits the base), so it lands in the right level.
+        const baseDayIndex = Number.isInteger(src.dayIndex) ? src.dayIndex : (src.baseDayIndex ?? 0);
+        layer.baseDayIndex = baseDayIndex;
+        layer.autoBuilt = true; autoBuilt.push(layer); built += 1;
+        buildLog.push({
+          baseDayIndex, level: levelOf(baseDayIndex), atLayer: frontier,
+          pixels: layer.buildPixels ?? 0, charges: layer.buildCharges ?? 1, mode: layer.buildMode ?? 'pad',
+        });
+        flowColor.set(src, 'green');
+        flowColor.set(layer, 'green');
+        frontier += 1; // step onto the bridge
+      }
+    }
+    const solved = frontier >= layers.length - 1;
+    if (solved) flowColor.set(layers[layers.length - 1], 'green');
+    solve(true); // recompute metrics/verdict on the bridged stack; keep layer
+    renderBuildReport(solved);
+    return { solved, built };
+  }
+
+  function resetFlow() {
+    flowActive = false;
+    flowColor = new Map();
+    buildLog = [];
+    clearFlowBridges();
+    renderBuildReport(null);
+    solve(true);
+  }
+
+  // Build Report: pixels + ink charges the flow spent, grouped by level, so you
+  // can read off the cost to solve each level and the whole world.
+  function renderBuildReport(solved) {
+    const box = rt('#rt-buildreport');
+    if (!box) return;
+    if (!flowActive || solved === null) { box.innerHTML = ''; return; }
+    const totalPixels = buildLog.reduce((s, b) => s + b.pixels, 0);
+    const totalCharges = buildLog.reduce((s, b) => s + b.charges, 0);
+    const rows = [];
+    for (let l = 0; l < levelCount; l++) {
+      const inLevel = buildLog.filter((b) => b.level === l);
+      const [lo, hi] = levelRange(l);
+      const px = inLevel.reduce((s, b) => s + b.pixels, 0);
+      const ch = inLevel.reduce((s, b) => s + b.charges, 0);
+      const dim = inLevel.length ? '' : 'opacity:0.45;';
+      rows.push(`<div style="display:flex;justify-content:space-between;gap:8px;${dim}"><span>L${l + 1} <span style="color:#66788f;">(${lo}–${hi})</span></span><span>${px} px · ${ch} charge(s) · ${inLevel.length} bridge(s)</span></div>`);
+    }
+    box.innerHTML = `
+      <div style="margin-top:8px;padding:7px 8px;border:1px solid ${cssHex(BRIDGE)}44;border-radius:6px;background:rgba(255,140,66,0.06);font-size:10px;color:#cdd7e6;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+          <b style="color:${cssHex(BRIDGE)};letter-spacing:1px;">BUILD REPORT</b>
+          <span style="color:${solved ? cssHex(GREEN) : cssHex(RED)};">${solved ? 'world solvable' : 'partial'}</span>
+        </div>
+        ${rows.join('')}
+        <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.2);display:flex;justify-content:space-between;font-weight:700;color:#e7ecf5;">
+          <span>WORLD TOTAL</span><span>${totalPixels} px · ${totalCharges} ink charge(s)</span>
+        </div>
+        <div style="margin-top:3px;color:#66788f;">${buildLog.length} bridge(s) · budget ${CFG.LIVE_DRAW_CELL_LIMIT}px/charge · ~${totalCharges * CFG.LIVE_DRAW_TIME}s draw time</div>
+      </div>`;
   }
 
   function renderTransition(tr) {
@@ -670,7 +868,7 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     const target = cellToWorld(ba.target.gx, ba.target.gy, tgtY + cellW);
     const landing = cellToWorld(sim.landing.gx, sim.landing.gy, landY + cellW);
     // Compute + draw the bridge you'd need to build to close this gap.
-    const bridge = buildBridge(srcY, tgtY, ba.launch, ba.target, bridgeWidth);
+    const bridge = buildBridge(srcY, sim.landing, ba.target, bridgeWidth, bridgeOptimize);
     lastBridge = { cells: bridge.cells, insertIndex: from + 1 }; // spliced just above the source layer
     setBodies(
       `Layer ${from} → Layer ${to} (blocked)\nnearest platform cell (${ba.target.gx}, ${ba.target.gy}) is ${ba.gap} away\n(Δ ${Math.abs(dX)} X, ${Math.abs(dZ)} Z — ${shape})\n→ ${ba.residual} cell(s) short (ink ≈ ${ba.residual}px).`,
@@ -678,7 +876,11 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
         ? `Launch cell (${ba.launch.gx}, ${ba.launch.gy}), aimed ${dirName(ba.dir.x, ba.dir.y)}` + (ba.riseOK ? '.' : ' (cannot clear the rise).')
         : `Launch cell (${ba.launch.gx}, ${ba.launch.gy}); platform ${to} shares no row/column with it.`,
       `run ${sim.momentum}, max jump ${sim.maxJump} cell(s) ${dirName(sim.dir.x, sim.dir.y)}\n${heightLine(ba.rise, sim.apexAbove, sim.momentum)}\n${distLine(sim.maxJump, sim.momentum, sim.dir.x !== 0 ? 'X' : 'Z')}\n${apexCellText(launch, landing, sim.apexAbove)}\n→ lands on cell (${sim.landing.gx}, ${sim.landing.gy}) — ${outcome}`,
-      `inserted layer at Y ${bridge.bridgeY.toFixed(2)} (between L${from} & L${to})\nfootprint ×${bridgeWidth} wide: ${bridge.pixels}px\n2 hops of ${bridge.halfRise.toFixed(2)} rise ${bridge.standingHop ? '✓ standing' : '· needs run-up'}\n${bridge.charges} ink charge(s) · ~${bridge.seconds}s`,
+      `catch-jump pad — new layer at Y ${bridge.bridgeY.toFixed(2)} (above L${from})\ncatches the best jump at (${sim.landing.gx}, ${sim.landing.gy})\n`
+      + (bridge.jumpCells > 0
+        ? `${bridge.pixels}px ×${bridgeWidth} run-up pad, then LEAP ${bridge.jumpCells} to target`
+        : `${bridge.pixels}px ×${bridgeWidth} walkway to target`)
+      + `\n${bridge.charges} ink charge(s) · ~${bridge.seconds}s`,
     );
 
     addMarker('closest', launch, CYAN, 1.6);
@@ -793,16 +995,20 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     line(aidGroups.reach, [head.clone().addScaledVector(dirH, -bt), head.clone().addScaledVector(dirH, bt)], 0xffffff); // head tick
   }
 
-  function renderRoute(report) {
+  function renderRoute(report, preserveLayer = false) {
     // The bar spans source layers 0..N-2. Start on the first blocked transition
-    // if there is one, so the interesting layer is shown immediately.
+    // if there is one, so the interesting layer is shown immediately — unless
+    // we're re-solving after a build/clear, where we keep the layer in view so
+    // the user sees the effect of their bridge instead of snapping away.
     setSliderRange(layers.length - 2);
-    const start = Math.max(0, Math.min(layers.length - 2, report.blocked?.from ?? 0));
+    const start = preserveLayer
+      ? Math.max(0, Math.min(layers.length - 2, route.layer))
+      : Math.max(0, Math.min(layers.length - 2, report.blocked?.from ?? 0));
     selectLayer(start);
   }
 
 
-  function solve() {
+  function solve(preserveLayer = false) {
     ctrl.maskSource = el('#st-mask').value;
     ctrl.adjacentOnly = el('#st-adj').checked;
     showLadder = el('#st-ladder') ? el('#st-ladder').checked : true;
@@ -834,12 +1040,12 @@ export function initSolvtestMode({ scene, world, rig, renderer, day }) {
     disposeViz();
     drawLadder();
     drawPath(report);
-    renderRoute(report);
+    renderRoute(report, preserveLayer);
   }
 
   panel.querySelectorAll('input,select').forEach((node) => {
-    node.addEventListener('input', solve);
-    node.addEventListener('change', solve);
+    node.addEventListener('input', () => solve());
+    node.addEventListener('change', () => solve());
   });
 
   // --- playable toggle ---
