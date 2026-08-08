@@ -57,9 +57,10 @@ save-→-refresh. (Godot would win for a native desktop/mobile release — not a
 
 ## Run it
 
+The dev server caches pixel-art assets for one hour while keeping HTML, JavaScript, CSS and JSON fresh. Set `JUMPAINT_CACHE=off` for a fully fresh run or `JUMPAINT_CACHE=all` for a short cache on every file.
+
 ```bash
-cd public
-python -m http.server 8000
+python scripts/devserver.py 8000
 ```
 Open <http://localhost:8000>. (Import-maps require HTTP — opening the file directly won't work.)
 

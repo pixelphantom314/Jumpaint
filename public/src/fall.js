@@ -15,6 +15,7 @@ export function createFallScheduler(world, hooks = {}) {
   let fallStep = 0;
   let timer = 0;
   let tween = null;
+  let fallDurationSeconds = CFG.FALL_DURATION / 1000;
 
   const setLayerY = (layer, y) => {
     const previousY = layer.mesh?.position.y ?? y;
@@ -34,6 +35,7 @@ export function createFallScheduler(world, hooks = {}) {
     tween = {
       step: fallStep + 1,
       elapsed: 0,
+      duration: fallDurationSeconds,
       startY: layers.map((layer) => layer.mesh?.position.y ?? bottomY),
     };
     fallStep += 1;
@@ -46,12 +48,24 @@ export function createFallScheduler(world, hooks = {}) {
       syncInitialY();
       active = true;
       timer = 0;
+      fallDurationSeconds = CFG.FALL_DURATION / 1000;
       hooks.onStart?.();
     },
     stop() { active = false; },
     pause() { active = false; },
     resume() {
       if (tween || fallStep < layers.length) active = true;
+    },
+    accelerate(durationMs = CFG.WIN_FALL_DURATION) {
+      const nextDuration = Math.max(0.05, Number(durationMs) / 1000);
+      fallDurationSeconds = Math.min(fallDurationSeconds, nextDuration);
+      if (tween) {
+        const progress = tween.duration > 0 ? tween.elapsed / tween.duration : 1;
+        tween.duration = fallDurationSeconds;
+        tween.elapsed = Math.min(tween.duration, progress * tween.duration);
+      }
+      timer = 0;
+      active = true;
     },
     insertLayer(index, layer) {
       const insertIndex = Math.max(0, Math.min(index, layers.length));
@@ -79,6 +93,7 @@ export function createFallScheduler(world, hooks = {}) {
       fallStep = 0;
       tween = null;
       timer = 0;
+      fallDurationSeconds = CFG.FALL_DURATION / 1000;
       syncInitialY();
       layers.forEach((layer, i) => {
         layer.landed = false;
@@ -89,7 +104,7 @@ export function createFallScheduler(world, hooks = {}) {
       if (!active) return;
       if (tween) {
         tween.elapsed += dt;
-        const raw = Math.min(1, tween.elapsed / (CFG.FALL_DURATION / 1000));
+        const raw = Math.min(1, tween.elapsed / tween.duration);
         const eased = raw * raw * (3 - 2 * raw);
         for (let i = 0; i < layers.length; i++) {
           const nextY = Math.max(bottomY, tween.startY[i] - gap * eased);

@@ -25,12 +25,13 @@ function applyDifficultyToCFG(tier) {
   for (const key of DIFFICULTY_KEYS) if (preset[key] != null) CFG[key] = preset[key];
   return preset;
 }
-import { createWorld, buildStack, buildCharacterTestArena, buildPlaceholderStack, buildDrawnLayer } from './world.js?paint-1';
+import { createWorld, buildStack, buildFinalCanvas, buildCharacterTestArena, buildPlaceholderStack, buildDrawnLayer } from './world.js?paint-1';
 import { createCameraRig, applyFrustum, setIso, setFlat, setThirdPersonIso, resetThirdPersonCamera, frameStack, panVertical } from './camera.js?solvability-25';
 import { loadDay } from './data.js';
 import { createPlayer } from './player.js?paint-1';
 import { createFallScheduler } from './fall.js?paint-1';
 import { createEffects } from './effects.js?paint-1';
+import { createTutorial } from './tutorial.js?paint-1';
 import { initSolvtestMode } from './solvtest_mode.js?solvtest-1';
 // import { checkRules } from './rules.js';
 
@@ -40,6 +41,11 @@ boot().catch((e) => {
   console.error('[boot] failed:', e);
   const el = document.getElementById('day-label');
   if (el) el.textContent = 'BOOT ERROR: ' + (e && e.message ? e.message : e);
+  document.documentElement.dataset.appBoot = 'error';
+  const loading = document.getElementById('boot-loading');
+  if (loading) loading.style.display = 'none';
+  const error = document.getElementById('boot-error');
+  if (error) error.style.display = 'grid';
 });
 
 async function boot() {
@@ -54,24 +60,26 @@ async function boot() {
   const bootLoading = document.getElementById('boot-loading');
   if (!requestedDayParam) {
     document.documentElement.dataset.appBoot = 'lobby';
-    if (bootLoading) bootLoading.hidden = true;
+    if (bootLoading) bootLoading.style.display = 'none';
     lobby?.removeAttribute('hidden');
     if (gameCanvas) gameCanvas.hidden = true;
     if (hud) hud.hidden = true;
     return;
   }
+  document.documentElement.dataset.appBoot = 'loading';
+  if (bootLoading) bootLoading.style.display = '';
   lobby?.setAttribute('hidden', '');
   if (gameCanvas) gameCanvas.hidden = false;
   if (hud) hud.hidden = false;
   const requestedMode = params.get('mode');
   const normalizedMode = requestedMode === 'live-draw' ? 'livedraw' : requestedMode;
-  let mode = ['drawtest', 'livedraw', 'solvtest'].includes(normalizedMode) ? normalizedMode : 'drawtest';
+  const mode = ['drawtest', 'livedraw', 'solvtest'].includes(normalizedMode) ? normalizedMode : 'drawtest';
   const solvtest = mode === 'solvtest';
   const worldInspection = mode === 'world';
   const characterInspection = mode === 'character';
-  let drawPhysicsTest = mode === 'drawtest';
-  let liveDraw = mode === 'livedraw';
-  let characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
+  const drawPhysicsTest = mode === 'drawtest';
+  const liveDraw = mode === 'livedraw';
+  const characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
   // Apply the chosen difficulty into CFG before the world/player are built, so
   // lives, ink charges, plan pixels and fall speed all take from the preset.
   // Solvtest keeps the raw CFG so its Build Report stays a stable reference.
@@ -104,31 +112,37 @@ async function boot() {
 
   // --- load the baked day (fall back to a placeholder stack if not baked) ---
   let day = null;
+  let finalCanvas = null;
   const requestedDay = requestedDayParam || CFG.START_DAY;
   try {
     day = await loadDay(requestedDay);
     if (characterInspection) buildCharacterTestArena(world, day.grid);
     else await buildStack(world, day);
-    updateModeLabel();
+    if (!characterInspection) {
+      try {
+        finalCanvas = await buildFinalCanvas(world, day);
+      } catch (error) {
+        console.warn('[boot] completed canvas unavailable:', error.message);
+      }
+    }
+    setDayLabel(characterInspection
+      ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
+      : drawPhysicsTest
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · DRAW TEST · ${world.layers.length} LAYERS`
+      : liveDraw
+        ? `Day ${day.canvas.day} · ${day.canvas.theme} · LIVE DRAW · ${world.layers.length} LAYERS`
+      : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
   } catch (err) {
     console.warn('[boot] no baked day, using placeholder stack:', err.message);
     buildPlaceholderStack(world);
     setDayLabel(`placeholder stack · ${err.message}`);
   }
 
+  // The world is now complete enough to reveal. The loading layer stays above
+  // the canvas while the async build is in progress, so no empty/partial scene
+  // flashes between the lobby and the selected world.
   document.documentElement.dataset.appBoot = 'ready';
-  if (bootLoading) bootLoading.hidden = true;
-
-  function updateModeLabel() {
-    if (!day) return;
-    setDayLabel(characterInspection
-      ? `Day ${day.canvas.day} · ${day.canvas.theme} · CHARACTER TEST ARENA · 3 PLATFORMS`
-      : drawPhysicsTest
-        ? `Day ${day.canvas.day} · ${day.canvas.theme} · DRAW TEST · ${world.layers.length} LAYERS`
-        : liveDraw
-          ? `Day ${day.canvas.day} · ${day.canvas.theme} · LIVE DRAW · ${world.layers.length} LAYERS`
-          : `Day ${day.canvas.day} · ${day.canvas.theme} · ${world.layers.length} layers`);
-  }
+  if (bootLoading) bootLoading.style.display = 'none';
 
   renderSolvabilityReport(null);
 
@@ -142,6 +156,14 @@ async function boot() {
   let inkTargetLayer = null;
   let planPlayerVisible = false;
   let closeCharacterCamera = false;
+  let finalWipReached = false;
+  let finalCelebrationStarted = false;
+  let completedCanvasShown = false;
+  let runStarted = false;
+  let runElapsed = 0;
+  let runElapsedAtWin = 0;
+  let runPixelsSpent = 0;
+  const COMPLETED_CANVAS_HOLD_MS = 3000;
   const CAMERA_MODE_STORAGE_KEY = 'canvas-collapse.camera-mode';
   let gameplayCameraMode = (() => {
     try {
@@ -173,7 +195,9 @@ async function boot() {
   const introPlanButton = document.getElementById('intro-plan-mode');
   const introLiveDrawButton = document.getElementById('intro-live-draw-mode');
   const introHelpButton = document.getElementById('intro-mode-help-button');
+  const introTutorialButton = document.getElementById('intro-tutorial');
   const introSolvtestButton = document.getElementById('intro-solvtest'); // HACKATHON JUDGE ONLY
+  const tutorial = createTutorial();
   const startModeActions = document.getElementById('start-actions');
   const startModeButton = document.getElementById('start-mode');
   const startKeysHelpButton = document.getElementById('start-keys-help-button');
@@ -204,11 +228,15 @@ async function boot() {
     cameraSnapshot: null,
     savedCount: 0,
   };
+  // A baked day may declare its own level layout (e.g. the 6-layer Tutorial
+  // World); otherwise fall back to the global CFG defaults tuned for day 1086.
+  const dayCheckpointLayers = day?.checkpointLayers ?? day?.canvas?.checkpointLayers ?? CFG.LEVEL_CHECKPOINT_LAYERS;
+  const dayFinalLayer = day?.finalLayer ?? day?.canvas?.finalLayer ?? CFG.FINAL_WIP_INDEX;
   const levelState = {
     currentLevel: 1,
-    checkpointLayers: CFG.LEVEL_CHECKPOINT_LAYERS
+    checkpointLayers: dayCheckpointLayers
       .filter((layerIndex) => layerIndex < world.layers.length),
-    finalLayer: Math.min(CFG.FINAL_WIP_INDEX, Math.max(0, world.layers.length - 1)),
+    finalLayer: Math.min(dayFinalLayer, Math.max(0, world.layers.length - 1)),
     checkpointLayer: 0,
   };
   // Solvability_Test Mode builds its own player with self-contained hooks, so
@@ -227,9 +255,6 @@ async function boot() {
       },
       onLanded: (layerIndex) => handleCheckpointLanding(layerIndex),
     })
-    : null;
-  const initialSpawn = player
-    ? { layer: player.state.layer, gx: player.state.cx, gy: player.state.cy }
     : null;
   const fall = day ? createFallScheduler(world, {
     onFallComplete: ({ layer }) => {
@@ -377,6 +402,10 @@ async function boot() {
       e.preventDefault(); startPlanning(); return;
     }
     if (state !== STATE.PLAY || !player) return;
+    if (finalWipReached && (CHARACTER_KEYS[e.code] || e.code === 'Space')) {
+      e.preventDefault();
+      return;
+    }
     if (liveDraw && e.code === 'KeyI' && !inkActive) {
       e.preventDefault();
       enterLiveInk();
@@ -440,6 +469,9 @@ async function boot() {
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta();
+    if (runStarted && !completedCanvasShown && state !== STATE.WIN && state !== STATE.LOST) {
+      runElapsed += dt;
+    }
     effects?.update(dt);
     if (state === STATE.ORBIT && introTourActive) {
       updateIntroTour(dt);
@@ -499,7 +531,7 @@ async function boot() {
         } else {
           rig.controls.update();
         }
-        if (player.atGoal(levelState.finalLayer) && fall?.isComplete()) finishPlay();
+        updateFinalProgress();
         } else {
         // Keep walking while a direction is held instead of depending on
         // operating-system key-repeat timing.
@@ -521,7 +553,7 @@ async function boot() {
           rig.controls.update();
         }
         updatePlayableVisibility();
-        if (player.atGoal(levelState.finalLayer) && fall?.isComplete()) finishPlay();
+        updateFinalProgress();
         }
       }
     } else if (rig.controls.enabled) {
@@ -534,6 +566,12 @@ async function boot() {
     introPlanButton?.addEventListener('click', () => selectIntroMode('drawtest'));
     introLiveDrawButton?.addEventListener('click', () => selectIntroMode('livedraw'));
     introSolvtestButton?.addEventListener('click', () => selectIntroMode('solvtest')); // HACKATHON JUDGE ONLY
+    // Open the visual tutorial for whichever mode this intro is framed around.
+    introTutorialButton?.addEventListener('click', () => tutorial.open(liveDraw ? 'livedraw' : 'drawtest'));
+    document.getElementById('controls-tutorial')?.addEventListener('click', () => {
+      setKeysHelpOpen(false);
+      tutorial.open(liveDraw ? 'livedraw' : 'drawtest');
+    });
     startModeButton?.addEventListener('click', startSelectedMode);
     startKeysHelpButton?.addEventListener('click', () => setKeysHelpOpen(true));
     cameraModeFreeButton?.addEventListener('click', () => selectGameplayCamera('free'));
@@ -656,6 +694,10 @@ async function boot() {
 
   function startSelectedMode() {
     if (state !== STATE.ORBIT || !planningReady || planningActive) return;
+    if (!runStarted) {
+      runStarted = true;
+      runElapsed = 0;
+    }
     if (liveDraw) {
       // Live Draw has no pre-collapse countdown: START begins the fall and
       // immediately gives the player the close character camera.
@@ -682,40 +724,14 @@ async function boot() {
 
   function selectIntroMode(nextMode) {
     if (!introTourActive) return;
-    if (nextMode !== 'drawtest' && nextMode !== 'livedraw') {
-      const next = new URL(window.location.href);
-      next.searchParams.set('mode', nextMode);
-      next.searchParams.delete('intro');
-      next.searchParams.delete('start');
-      window.location.assign(next.toString());
-      return;
-    }
-
-    // Plan/Live mode share the already-built world, player, fall scheduler and
-    // renderer. Switching in memory avoids the second full boot and prevents
-    // the static lobby from flashing during the transition.
-    mode = nextMode;
-    drawPhysicsTest = nextMode === 'drawtest';
-    liveDraw = nextMode === 'livedraw';
-    characterPhysics = characterInspection || drawPhysicsTest || liveDraw;
     const next = new URL(window.location.href);
     next.searchParams.set('mode', nextMode);
     next.searchParams.delete('intro');
-    next.searchParams.set('start', 'planning');
-    window.history.replaceState({}, '', `${next.pathname}${next.search}${next.hash}`);
-    updateModeLabel();
-    inkActive = false;
-    inkLeft = 0;
-    inkTargetLayer = null;
-    inkCharges = liveDraw ? CFG.LIVE_DRAW_CHARGES : 0;
-    drawing.active = false;
-    drawing.cells.clear();
-    drawing.history = [];
-    drawing.historyIndex = -1;
-    drawing.strokeBefore = null;
-    if (initialSpawn) player?.reset(initialSpawn.layer, initialSpawn.gx, initialSpawn.gy);
-    startPlanning({ deferStart: true });
-    return;
+    // SolvTest is its own self-contained overlay (no planning stage). Gameplay
+    // modes jump straight into the timed Plan Stage.
+    if (nextMode === 'solvtest') next.searchParams.delete('start');
+    else next.searchParams.set('start', 'planning');
+    window.location.assign(next.toString());
   }
 
   function syncIntroModeChoice() {
@@ -806,6 +822,10 @@ async function boot() {
     if (wasIntroTour) setFlatOverview();
     planningReady = true;
     planningActive = !deferStart;
+    if (planningActive && !runStarted) {
+      runStarted = true;
+      runElapsed = 0;
+    }
     planningLeft = CFG.PLAN_TIME;
     closeCharacterCamera = false;
     planPlayerVisible = !worldInspection;
@@ -829,6 +849,10 @@ async function boot() {
   }
 
   function lockPlay() {
+    if (!runStarted) {
+      runStarted = true;
+      runElapsed = 0;
+    }
     planningActive = false;
     planningReady = false;
     planPlayerVisible = false;
@@ -1655,6 +1679,7 @@ async function boot() {
     refreshCheckpointFlags(); // boundaries shifted — re-anchor the flags
     updateLevelHud();
     if (liveSave) inkCharges = Math.max(0, inkCharges - 1);
+    runPixelsSpent += drawing.cells.size;
     clearDrawingDraft();
     drawing.active = false;
     redraw.cutoff = insertIndex;
@@ -1732,10 +1757,125 @@ async function boot() {
     levelStatus.textContent = `LEVEL ${levelState.currentLevel} · LIVES ${lives}/${maxLives} · ${progress}`;
   }
 
+  function updateFinalProgress() {
+    if (!player || completedCanvasShown) return;
+    if (!finalWipReached && player.atGoal(levelState.finalLayer)) {
+      finalWipReached = true;
+      player.lockMovement?.();
+      player.setMovementIntent?.(0, 0);
+      // Celebrate as soon as the character reaches the final WIP. The
+      // character remains locked while the accelerated collapse completes.
+      if (!finalCelebrationStarted) {
+        finalCelebrationStarted = true;
+        effects?.celebrate(player?.worldPos?.(), { big: true });
+      }
+      // The player has reached the objective: let the remaining WIPs paint
+      // the canvas quickly while the character stays safely on the final WIP.
+      fall?.accelerate?.(CFG.WIN_FALL_DURATION);
+      updateLevelHud();
+    }
+    if (finalWipReached && fall?.isComplete()) finishPlay();
+  }
+
   function finishPlay() {
+    if (completedCanvasShown) return;
+    runElapsedAtWin = runElapsed;
+    player?.lockMovement?.();
+    fall?.stop?.();
     setState(STATE.WIN);
-    effects?.celebrate(player?.worldPos?.(), { big: true });
-    flash('Canvas complete — final WIP reached');
+    revealCompletedCanvas();
+    window.setTimeout(showCanvasUnlockOverlay, COMPLETED_CANVAS_HOLD_MS);
+  }
+
+  function revealCompletedCanvas() {
+    if (completedCanvasShown) return;
+    completedCanvasShown = true;
+    world.layers.forEach((layer) => {
+      [layer.mesh, layer.tileMesh, layer.side, layer.bottom].forEach((part) => {
+        if (part) part.visible = false;
+      });
+    });
+    world.ground.visible = true;
+    if (finalCanvas) finalCanvas.visible = true;
+    player?.show();
+
+    const target = finalCanvas
+      ? new THREE.Box3().setFromObject(finalCanvas).getCenter(new THREE.Vector3())
+      : new THREE.Vector3(0, CFG.GROUND_Y, 0);
+    target.y = CFG.GROUND_Y;
+    rig.controls.enabled = false;
+    rig.target.copy(target);
+    rig.controls.target.copy(target);
+    rig.cam.zoom = 1;
+    rig.viewSize = CFG.PLANE_W * 0.62;
+    applyFrustum(rig.cam, renderer, rig.viewSize);
+    setFlat(rig.cam, target);
+    setDayLabel(`Day ${day?.canvas?.day ?? requestedDay} · ${day?.canvas?.theme ?? 'Canvas'} · CANVAS COMPLETE`);
+  }
+
+  function formatRunTime(seconds) {
+    const totalSeconds = Math.max(0, Math.round(seconds));
+    const minutes = Math.floor(totalSeconds / 60);
+    const remainder = String(totalSeconds % 60).padStart(2, '0');
+    return `${minutes}:${remainder}`;
+  }
+
+  function showCanvasUnlockOverlay() {
+    if (document.getElementById('canvas-unlock')) return;
+    const isTutorialWorld = Number(day?.canvas?.day) === 0;
+    const unlockedWorld = isTutorialWorld
+      ? {
+        day: '404',
+        title: 'BasePaint Day #404',
+        image: './gallery/day-404.png',
+        alt: 'BasePaint Day 404 canvas',
+        layers: 'layers pending',
+        status: 'COMING SOON',
+        palette: ['#0954e8', '#ffffff'],
+      }
+      : {
+        day: '1085',
+        title: 'Milk Poster',
+        image: './gallery/day-1085.png',
+        alt: 'Day 1085: Milk Poster',
+        layers: 'layers pending',
+        status: 'COMING SOON',
+        palette: ['#09091a', '#442a8c', '#3274a2', '#a8bf4c', '#f4f5e9'],
+      };
+    const palette = unlockedWorld.palette
+      .map((color) => `<span class="palette-swatch" style="background:${color}"></span>`)
+      .join('');
+    const overlay = document.createElement('div');
+    overlay.id = 'canvas-unlock';
+    overlay.innerHTML = `
+      <section class="canvas-unlock-card" role="dialog" aria-modal="true" aria-labelledby="canvas-unlock-title">
+        <div class="canvas-unlock-panel canvas-unlock-left canvas-unlock-copy">
+          <div class="canvas-unlock-kicker">CONGRATULATIONS</div>
+          <h2 id="canvas-unlock-title">WORLD COMPLETE</h2>
+          <p>You completed this world and unlocked another canvas.</p>
+          <div class="canvas-unlock-stats" aria-label="World stats">
+            <div><span>TIME</span><strong>${formatRunTime(runElapsedAtWin)}</strong></div>
+            <div><span>LIVES</span><strong>${Math.max(0, player?.state?.lives ?? 0)}/${player?.state?.maxLives ?? CFG.MAX_LIVES}</strong></div>
+            <div><span>PIXELS SPENT</span><strong>${runPixelsSpent}</strong></div>
+          </div>
+          <a class="canvas-unlock-button" href="./">BACK TO GALLERY</a>
+        </div>
+        <div class="canvas-unlock-panel canvas-unlock-right">
+          <div class="canvas-unlock-kicker">NEW CANVAS UNLOCKED</div>
+          <article class="day-card canvas-unlock-world-card">
+            <div class="card-art"><img src="${unlockedWorld.image}" alt="${unlockedWorld.alt}" /></div>
+            <div class="card-details">
+              <h3 class="card-title">Day <strong>${unlockedWorld.day}:</strong> ${unlockedWorld.title}</h3>
+              <div class="card-stats"><span>${unlockedWorld.layers}</span><span>${unlockedWorld.status}</span></div>
+              <div class="card-lower">
+                <div class="card-palette" aria-label="Unlocked canvas palette">${palette}</div>
+                <span class="card-action" aria-disabled="true">PLAY</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>`;
+    document.body.appendChild(overlay);
   }
 
   // Out of lives: freeze the world, show a pop-up, then restart from scratch

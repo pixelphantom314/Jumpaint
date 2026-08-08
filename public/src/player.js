@@ -167,6 +167,7 @@ export function createPlayer(world, hooks = {}) {
   let jumpRedirectWindow = 0;
   let movementIntent = { x: 0, z: 0 };
   let momentumDirection = null;
+  let movementLocked = false;
 
   const setFacing = (dx, dz) => {
     if (!(dx || dz)) return;
@@ -183,6 +184,10 @@ export function createPlayer(world, hooks = {}) {
   };
 
   function setMovementIntent(dx = 0, dz = 0) {
+    if (movementLocked) {
+      movementIntent = { x: 0, z: 0 };
+      return;
+    }
     if (!(dx || dz)) {
       movementIntent = { x: 0, z: 0 };
       resetMomentum();
@@ -224,7 +229,7 @@ export function createPlayer(world, hooks = {}) {
   snap();
 
   function jump(dx = 0, dz = 0) {
-    if (state.dead) return;
+    if (state.dead || movementLocked) return;
     // A direction pressed after SPACE replaces the in-place jump. This keeps
     // both key orders usable without allowing repeated SPACE presses to
     // create infinite mid-air jumps.
@@ -306,7 +311,7 @@ export function createPlayer(world, hooks = {}) {
   // into empty space transitions directly into the same gravity simulation
   // used by jumping, so falling remains parabolic and physically consistent.
   function move(dx, dz) {
-    if (state.jumping || state.walking || jumpCooldown > 0 || state.dead) return;
+    if (movementLocked || state.jumping || state.walking || jumpCooldown > 0 || state.dead) return;
     setMovementIntent(dx, dz);
     const nx = state.cx + dx; const ny = state.cy + dz;
     if (nx < 0 || ny < 0 || nx >= grid || ny >= grid) return;
@@ -562,6 +567,20 @@ export function createPlayer(world, hooks = {}) {
     grid,
     update,
     move,
+    lockMovement() {
+      movementLocked = true;
+      movementIntent = { x: 0, z: 0 };
+      state.walking = false;
+      state.jumping = false;
+      state.grounded = true;
+      walkTween = null;
+      jumpTarget = null;
+      jumpRedirectWindow = 0;
+      velocity.set(0, 0, 0);
+      group.position.y = baseY(state.layer);
+      lastFeetY = group.position.y;
+    },
+    unlockMovement() { movementLocked = false; },
     setMovementIntent,
     jump(dx = 0, dz = 0) { jump(dx, dz); },
     atGoal: (goalLayer = layers.length - 1) => state.layer === goalLayer && state.grounded,
@@ -588,30 +607,6 @@ export function createPlayer(world, hooks = {}) {
     // should land (a stable, reachable spot vs. the exact landing cell).
     platformCenterCell(layerIndex) { return findLargestIslandCenter(layers[layerIndex]); },
     setCheckpoint(layerIndex, gx = state.cx, gy = state.cy) {
-      checkpoint = { layer: layerIndex, gx, gy };
-    },
-    reset(layerIndex = startIndex, gx = state.cx, gy = state.cy) {
-      state.layer = layerIndex;
-      state.cx = gx;
-      state.cy = gy;
-      state.grounded = true;
-      state.jumping = false;
-      state.walking = false;
-      state.dead = false;
-      state.momentumCells = 0;
-      state.lives = state.maxLives;
-      state.livesLost = 0;
-      state.facing.x = 0;
-      state.facing.z = -1;
-      group.rotation.y = 0;
-      velocity.set(0, 0, 0);
-      jumpCooldown = 0;
-      walkTween = null;
-      jumpTarget = null;
-      jumpRedirectWindow = 0;
-      movementIntent = { x: 0, z: 0 };
-      momentumDirection = null;
-      snap();
       checkpoint = { layer: layerIndex, gx, gy };
     },
     restoreLives() {

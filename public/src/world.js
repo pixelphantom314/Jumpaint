@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { CFG } from './config.js?checkpoint-1';
-import { loadPixelTexture } from './data.js';
+import { loadPixelTexture, preloadDayTextures } from './data.js';
 
 export function createWorld(scene, bgColor = CFG.BG_COLOR) {
   scene.background = new THREE.Color(bgColor);
@@ -307,9 +307,10 @@ export function buildDrawnLayer(world, { index = 0, y, grid, cells }) {
 export async function buildStack(world, dayData) {
   // Older baked files call these entries `islands`; semantically they are layers.
   const metas = dayData.layers || dayData.islands;
-  const texs = await Promise.all(
-    metas.map((m) => loadPixelTexture(`${dayData._base}/${m.file}`)),
-  );
+  // Resolve every texture before revealing the scene. The loader keeps both a
+  // Three.js/browser cache and an in-memory promise cache, so later mode/world
+  // switches reuse the already decoded WIPs instead of flashing placeholders.
+  const texs = await preloadDayTextures(dayData);
   metas.forEach((isl, k) => {
     const mat = new THREE.MeshBasicMaterial({
       map: texs[k],
@@ -363,6 +364,29 @@ export async function buildStack(world, dayData) {
     });
   });
   return world.layers;
+}
+
+// The finished canvas is kept separate from the WIP stack. It stays hidden
+// during play, then becomes the single flat XY surface shown by the win flow.
+export async function buildFinalCanvas(world, dayData) {
+  if (!dayData?._base) return null;
+  const texture = await loadPixelTexture(`${dayData._base}/${dayData.final || 'final.png'}`);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(CFG.PLANE_W, CFG.PLANE_W),
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      alphaTest: CFG.ALPHA_TEST,
+      side: THREE.DoubleSide,
+    }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = CFG.GROUND_Y + 0.015;
+  mesh.visible = false;
+  mesh.name = 'completed-canvas';
+  world.scene.add(mesh);
+  world.finalCanvas = mesh;
+  return mesh;
 }
 
 export function topStackY(n = CFG.ISLAND_COUNT) {
