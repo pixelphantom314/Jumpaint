@@ -48,14 +48,8 @@
 
     /* --- HUD overlay --- */
     #hud { position: fixed; inset: 0; pointer-events: none; }
-    .title {
-      position: absolute; top: 20px; left: 22px;
-      font-weight: 700; font-size: 20px; letter-spacing: 1px;
-      color: var(--bp-fg);
-    }
-    .title b { color: var(--bp-accent); }
     .day {
-      position: absolute; top: 48px; left: 22px;
+      position: absolute; top: 20px; left: 22px;
       font-size: 12px; opacity: 0.7;
     }
     #hint {
@@ -156,8 +150,17 @@
       position: relative; width: min(720px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 48px));
       overflow: auto; padding: 24px; border-radius: 8px; background: rgba(0,0,0,0.55);
       color: rgba(255,255,255,0.86); box-shadow: 0 12px 36px rgba(0,0,0,0.45);
-      font: 12px/1.5 var(--bp-mono);
+      font: 12px/1.5 var(--bp-mono); scrollbar-width: thin;
+      scrollbar-color: #b8b8b8 #252525;
     }
+    /* Keep the Controls dialog scrollbar consistent with the BasePaint-style gallery. */
+    #start-keys-help-dialog::-webkit-scrollbar { width: 12px; }
+    #start-keys-help-dialog::-webkit-scrollbar-track { background: #252525; }
+    #start-keys-help-dialog::-webkit-scrollbar-thumb {
+      background: #b8b8b8; border: 3px solid #252525; border-radius: 10px;
+    }
+    #start-keys-help-dialog::-webkit-scrollbar-thumb:hover { background: #d0d0d0; }
+    #start-keys-help-dialog::-webkit-scrollbar-button { height: 12px; background: #252525; }
     #start-keys-help-dialog h2 {
       margin: 0 0 18px; color: var(--bp-fg); font: 500 18px var(--bp-mono);
       letter-spacing: 1px;
@@ -280,9 +283,29 @@
     #solvability-report.pass { color: #b7f7c1; border-color: rgba(105,182,164,0.8); }
     #solvability-report.fail { color: #ffd0c7; border-color: rgba(255,126,104,0.8); }
     .badge {
-      position: absolute; top: 20px; right: 22px;
-      font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing: 1px;
+      position: absolute; top: 16px; right: 22px;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 3px;
+      text-align: right; pointer-events: none;
     }
+    .badge strong {
+      color: var(--bp-fg); font: 700 16px var(--bp-nav); letter-spacing: 1px;
+    }
+    .badge span {
+      color: rgba(255,255,255,0.62); font: italic 11px var(--bp-mono); letter-spacing: 0;
+    }
+    .brand-lockup {
+      position: absolute; top: 16px; right: 22px; z-index: 2;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 3px;
+      text-align: right; pointer-events: none;
+    }
+    .brand-lockup strong {
+      color: var(--bp-fg); font: 700 16px var(--bp-nav); letter-spacing: 1px;
+    }
+    .brand-lockup span {
+      color: rgba(255,255,255,0.62); font: italic 11px var(--bp-mono);
+    }
+    /* Legacy badge markup remains for compatibility with older cached HTML. */
+    .badge { display: none; }
     #boot-error {
       position: absolute; inset: 0; display: none; place-items: center;
       background: rgba(30,39,53,0.96); padding: 24px; text-align: center;
@@ -482,7 +505,6 @@
   <canvas id="game"></canvas>
 
   <div id="hud">
-    <div class="title">CANVAS <b>COLLAPSE</b></div>
     <div class="day" id="day-label">skeleton build · placeholder stack</div>
     <div id="timer"></div>
     <div id="level-status" hidden aria-live="polite"></div>
@@ -526,7 +548,7 @@
         <button id="intro-plan-mode" type="button">PLAN MODE</button>
         <button id="intro-live-draw-mode" type="button">LIVE DRAW MODE</button>
         <button id="intro-tutorial" type="button">HOW TO PLAY</button>
-        <button id="intro-mode-help-button" type="button" aria-label="Explain game modes" aria-expanded="false"><img class="tool-image" src="./assets/icon-question.svg" alt="" /></button>
+        <button id="intro-mode-help-button" type="button" aria-label="Show keyboard controls" aria-expanded="false"><img class="tool-image" src="./assets/icon-question.svg" alt="" /></button>
       </div>
     </div>
     <!-- HACKATHON JUDGE ONLY: temporary SolvTest entry on the world intro.
@@ -603,6 +625,10 @@
       </section>
     </div>
     <div id="hint"></div>
+    <div class="brand-lockup" aria-label="JumPaint, Canvas Collapse a BasePaint platformer">
+      <strong>JumPaint</strong>
+      <span>Canvas Collapse · a BasePaint platformer</span>
+    </div>
     <div class="badge">BasePaint · Year 4 · CC0</div>
   </div>
 
@@ -616,6 +642,7 @@
   </div>
 
   <script type="module">
+    document.title = 'JumPaint - Canvas Collapse, a BasePaint platformer';
     import './src/main.js?v=paint-3';
     // Surface a boot failure instead of a blank screen.
     window.addEventListener('error', (e) => {

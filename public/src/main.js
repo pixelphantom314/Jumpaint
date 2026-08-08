@@ -461,12 +461,18 @@ async function boot() {
     renderer.setSize(window.innerWidth, window.innerHeight);
     if (state === STATE.PLAY) applyFrustum(rig.cam, renderer, rig.viewSize);
     else if (introTourActive) setFlatOverview();
+    else if (state === STATE.ORBIT && planningActive) applyFrustum(rig.cam, renderer, rig.viewSize);
     else frameStack(rig, renderer, islandBox); // keep the world centered + fit
   });
 
   // --- loop ---
   const tmp = new THREE.Vector3();
   const clock = new THREE.Clock();
+  // Recenter a free-orbit gameplay camera without changing its current
+  // orbit angle or zoom. The camera and OrbitControls target move together.
+  const freeFollowPlayerTarget = new THREE.Vector3();
+  const freeFollowPreviousTarget = new THREE.Vector3();
+  const freeFollowDelta = new THREE.Vector3();
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta();
     if (runStarted && !completedCanvasShown && state !== STATE.WIN && state !== STATE.LOST) {
@@ -516,7 +522,7 @@ async function boot() {
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
-        if (characterInspection || closeCharacterCamera) {
+        if (gameplayCameraMode === 'fixed' || closeCharacterCamera) {
           // Fixed Camera follows the character's actual facing during
           // gameplay. WASD is not a second camera-heading control here.
           cameraFacing = player.facing();
@@ -524,12 +530,11 @@ async function boot() {
           tmp.set(p.x, p.y, p.z);
           rig.target.lerp(tmp, CFG.FOLLOW_LERP);
           setThirdPersonIso(rig.cam, tmp, player.facing());
-        } else if (drawPhysicsTest || liveDraw) {
-          // DRAW TEST and LIVE DRAW keep the full physics scene inspectable.
-          // OrbitControls owns the camera while Arrow keys control the player.
-          rig.controls.update();
         } else {
-          rig.controls.update();
+          // Free orbit remains player-following during gameplay. Moving the
+          // camera and its orbit target by the same amount preserves the
+          // chosen orbit angle, zoom, and any small pan offset.
+          updateFreeGameplayCamera();
         }
         updateFinalProgress();
         } else {
@@ -542,15 +547,15 @@ async function boot() {
         player.setMovementIntent(...(direction || [0, 0]));
         if (direction && !player.state.jumping && !player.state.walking) player.move(...direction);
         player.update(dt);
-        // Fixed gameplay follows the character; free gameplay keeps the
-        // inspection camera under OrbitControls.
+        // Both gameplay cameras follow the character. Fixed mode also
+        // changes its facing; free mode preserves the user's orbit/zoom.
         if (gameplayCameraMode === 'fixed') {
           const p = player.worldPos();
           tmp.set(p.x, p.y, p.z);
           rig.target.lerp(tmp, CFG.FOLLOW_LERP);
           setThirdPersonIso(rig.cam, tmp, player.facing());
         } else {
-          rig.controls.update();
+          updateFreeGameplayCamera();
         }
         updatePlayableVisibility();
         updateFinalProgress();
@@ -582,10 +587,11 @@ async function boot() {
       if (e.target === startKeysHelpOverlay) setKeysHelpOpen(false);
     });
     introHelpButton?.addEventListener('click', () => {
-      if (!introModeHelp || !introHelpButton) return;
-      const open = introModeHelp.hidden;
-      introModeHelp.hidden = !open;
-      introHelpButton.setAttribute('aria-expanded', String(open));
+      // The Intro question button uses the same Controls panel as gameplay.
+      // Keep the old mode-help node hidden so Intro has one consistent help UI.
+      if (introModeHelp) introModeHelp.hidden = true;
+      introHelpButton.setAttribute('aria-expanded', 'true');
+      setKeysHelpOpen(true);
     });
     syncCameraSetup();
     syncCameraKeyRows();
@@ -690,6 +696,7 @@ async function boot() {
     if (!startKeysHelpOverlay || !startKeysHelpButton) return;
     startKeysHelpOverlay.hidden = !open;
     startKeysHelpButton.setAttribute('aria-expanded', String(open));
+    if (!open && introHelpButton) introHelpButton.setAttribute('aria-expanded', 'false');
   }
 
   function startSelectedMode() {
@@ -711,7 +718,6 @@ async function boot() {
     // Keep Plan Mode as a freely inspectable planning camera. The selected
     // gameplay camera is applied only when the countdown finishes.
     closeCharacterCamera = false;
-    setFreeCharacterCamera();
     planningActive = true;
     setTimer(planningLeft);
     // Re-sync AFTER activation: the earlier syncDrawingControls() ran while
@@ -720,6 +726,10 @@ async function boot() {
     syncDrawingControls();
     syncStartButton();
     syncIntroModeChoice();
+    // Plan Stage always uses the free tactical camera, and START must leave
+    // it close to the real spawn character even on the Tutorial World.
+    player?.show();
+    setFreeCharacterCamera({ resetView: true });
   }
 
   function selectIntroMode(nextMode) {
@@ -895,6 +905,10 @@ async function boot() {
       if (worldInspection || drawPhysicsTest || liveDraw) fall?.start();
       setTimer(0);
       setState(STATE.PLAY);
+      // Apply the selected gameplay camera after the PLAY state is committed.
+      // This is important for the small Tutorial World as well as Day 1086:
+      // its START transition must end on the character, not the intro frame.
+      if (drawPhysicsTest || liveDraw) applyGameplayCameraSetup();
       return;
     }
     player.show();
@@ -1159,6 +1173,10 @@ async function boot() {
   }
 
   function applyGameplayCameraSetup() {
+    // `show()` also snaps the character to its current valid cell/layer. Do
+    // this before reading worldPos so small worlds such as Tutorial World do
+    // not focus the camera on a stale pre-start transform.
+    player?.show();
     cameraFacing = player?.facing() || cameraFacing;
     if (gameplayCameraMode === 'fixed') {
       closeCharacterCamera = true;
@@ -1198,6 +1216,21 @@ async function boot() {
     tmp.set(p.x, p.y, p.z);
     rig.target.lerp(tmp, CFG.FOLLOW_LERP);
     setThirdPersonIso(rig.cam, tmp, cameraFacing);
+  }
+
+  function updateFreeGameplayCamera() {
+    if (!player) return;
+    const p = player.worldPos();
+    freeFollowPlayerTarget.set(p.x, p.y, p.z);
+    freeFollowPreviousTarget.copy(rig.controls.target);
+    rig.controls.target.lerp(freeFollowPlayerTarget, CFG.FOLLOW_LERP);
+
+    // OrbitControls stores the camera offset from its target. Translate both
+    // together so a jump/walk never leaves the player behind on screen.
+    freeFollowDelta.copy(rig.controls.target).sub(freeFollowPreviousTarget);
+    rig.cam.position.add(freeFollowDelta);
+    rig.target.copy(rig.controls.target);
+    rig.controls.update();
   }
 
   function setRedrawMaterial(part, dimmed) {

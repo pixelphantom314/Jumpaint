@@ -221,8 +221,8 @@ const S = {
     subtitle: 'Miss a jump, lose a life, and you respawn.',
     details: 'Respawn at your last checkpoint platform’s centre while it still stands; otherwise, return to the lowest surviving platform. Each death costs one life.' },
   planTime: { tag: 'PLAN STAGE', title: 'Plan before the collapse', svg: dgPlanTime,
-    subtitle: 'Inspect the stack and pre-draw platforms before the timer ends.',
-    details: 'You get a limited planning window. When the timer hits 0, the collapse begins and gameplay starts.' },
+    subtitle: 'Draw a platform between the desired layers, then save it.',
+    details: 'Use Redraw to choose where the platform belongs in the stack. Paint it in the XY view and press SAVE to insert that new platform between the selected layers. Then choose another layer position and draw the next platform. When the timer hits 0, the collapse begins and gameplay starts.' },
   toolbox: { tag: 'PLAN STAGE', title: 'Draw toolbox', svg: dgToolbox,
     subtitle: 'Hit the brush to paint in a top-down (XY) view.',
     details: 'Pick a palette colour, set brush size, paint cells while watching the pixel budget, then SAVE. Each save inserts a NEW platform layer into the stack.' },
@@ -250,12 +250,21 @@ const LIVE_SLIDES = ['objective', 'respawn', 'ink', 'toolbox', 'jump', 'checkpoi
 //   objective.webm · respawn.webm · planTime.webm · toolbox.webm
 //   jump.webm · checkpoint.webm · ink.webm
 const MEDIA = {
+  objective: 'assets/Tutorial/Mission.mp4',
+  respawn: 'assets/Tutorial/Respawn.mp4',
+  ink: 'assets/Tutorial/Draw.mp4',
+  planTime: 'assets/Tutorial/PlanDraw.mp4',
+  toolbox: 'assets/Tutorial/ToolBox.mp4',
+  checkpoint: 'assets/Tutorial/Checkpoint.mp4',
+  jump: 'assets/Tutorial/Jump.mp4',
   // jump: 'assets/tutorial/jump.webm',
   // fall: 'assets/tutorial/fall.gif',
 };
 function mediaEl(src) {
   const isVideo = /\.(mp4|webm)(\?|$)/i.test(src);
-  const box = 'display:block;width:100%;aspect-ratio:340/190;object-fit:cover;border-radius:6px;background:#131c2b;';
+  const box = isVideo
+    ? 'display:block;width:100%;height:100%;object-fit:contain;border-radius:6px;background:#131c2b;'
+    : 'display:block;width:100%;aspect-ratio:340/190;object-fit:cover;border-radius:6px;background:#131c2b;';
   return isVideo
     ? `<video src="${src}" autoplay loop muted playsinline style="${box}"></video>`
     : `<img src="${src}" alt="" style="${box}">`;
@@ -373,8 +382,7 @@ function injectStyle() {
       background: transparent; color: ${C.muted}; font: 20px/1 'Roboto Mono',monospace; cursor: pointer; }
     #tutorial-overlay .tut-close:hover { color: ${C.accent}; }
     #tutorial-overlay .tut-stage { flex: 1 1 auto; min-height: 0; padding: 14px 18px 6px; }
-    #tutorial-overlay .tut-tag { font-size: 9px; letter-spacing: 2px; font-weight: 700; color: ${C.cyan};
-      margin-bottom: 8px; }
+    #tutorial-overlay .tut-tag { display: none; }
     #tutorial-overlay .tut-svg { height: 260px; border: 1px solid ${C.line}; border-radius: 10px;
       background: ${C.bg}; padding: 8px; }
     #tutorial-overlay .tut-svg > svg,
